@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-NOTE-FORGE  V11  —  single-file notes editor (CPENT-style HTML output)
+NOTE-FORGE  V13  —  single-file notes editor (CPENT-style HTML output)
 (V11 = V10 tool + the V6 page template: starred notes, module cross-fade, focus mode)
 ================================================================
 Everything lives in this one file: GUI, HTML/CSS/JS template, parser.
