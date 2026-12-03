@@ -161,7 +161,7 @@ NOTE-FORGE can be used to organize:
 ## 📌 Project Information
 
 **Project:** NOTE-FORGE  
-**Version:** V11  
+**Version:** V14  
 **Author:** ShahidKhan (ScarSec)  
 **Language:** Python  
 **Application Type:** Desktop GUI  
