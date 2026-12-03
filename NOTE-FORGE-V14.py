@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-NOTE-FORGE  V13  —  single-file notes editor (CPENT-style HTML output)
-(V11 = V10 tool + the V6 page template: starred notes, module cross-fade, focus mode)
+NOTE-FORGE  V14  —  single-file notes editor (CPENT-style HTML output)
+(V14 = V14 tool + the V2 page template: starred notes, module cross-fade, focus mode, VARS functionality)
 ================================================================
 Everything lives in this one file: GUI, HTML/CSS/JS template, parser.
 
@@ -558,6 +558,7 @@ font-size:11px;padding:3px 8px;border-radius:4px;outline:none;transition:border-
 .var-reset{font-family:var(--mono);font-size:10px;padding:3px 9px;border-radius:3px;background:var(--bg3);border:1px solid var(--border2);
 color:var(--muted);cursor:pointer;margin-left:auto}
 .var-reset:hover{color:var(--teal);border-color:var(--teal)}
+html.vars-hidden .var-bar{display:none}
 mark.x{background:rgba(251,191,36,.12);color:#fbbf24;border-radius:3px;padding:0 2px;border-bottom:1px dashed rgba(251,191,36,.55)}
 mark.x.set{background:rgba(94,234,212,.12);color:#5eead4;border-bottom-color:rgba(94,234,212,.55)}
 ::highlight(search){background:rgba(251,191,36,.35);color:#fff}
@@ -1449,6 +1450,11 @@ html.focus-mode .focus-exit{display:inline-flex}
 
 
 HEAD_SCRIPT = r"""try{if(localStorage.getItem("nn-navigator-minimized")==="1")document.documentElement.classList.add("nav-min")}catch(e){}"""
+HEAD_SCRIPT_VARS = r"""try{if(localStorage.getItem("nn-vars-hidden")==="1")document.documentElement.classList.add("vars-hidden")}catch(e){}"""
+
+# "Hide VARS" toggle in the top bar (only rendered when the document has variables)
+VARS_TOGGLE_BTN = r"""
+      <button type="button" class="ctrl-btn" id="varsToggleBtn" aria-expanded="true" aria-controls="varsBar" title="Hide the VARS bar"><span>Hide </span>VARS</button>"""
 
 EXTRA_JS = r"""/* Navigator upgrades (additive: reads the existing sidebar, never edits the page's own script) */
 (function () {
@@ -2034,6 +2040,25 @@ BASE_JS = r"""
     applyVars();
   }
 
+  /* ── vars bar: hide/show toggle (state persisted, applied pre-paint via inline script) ── */
+  var varsToggleBtn = $('#varsToggleBtn');
+  if (varsToggleBtn) {
+    var VARS_HIDE_KEY = 'nn-vars-hidden';
+    var setVarsHidden = function (hidden) {
+      document.documentElement.classList.toggle('vars-hidden', hidden);
+      varsToggleBtn.setAttribute('aria-expanded', hidden ? 'false' : 'true');
+      var label = hidden ? 'Show VARS' : 'Hide VARS';
+      varsToggleBtn.title = label + ' bar';
+      varsToggleBtn.innerHTML = '<span>' + (hidden ? 'Show ' : 'Hide ') + '</span>VARS';
+      try { localStorage.setItem(VARS_HIDE_KEY, hidden ? '1' : '0'); } catch (_) {}
+    };
+    varsToggleBtn.addEventListener('click', function () {
+      setVarsHidden(!document.documentElement.classList.contains('vars-hidden'));
+    });
+    /* sync the button's label/aria state with whatever the pre-paint script already applied */
+    setVarsHidden(document.documentElement.classList.contains('vars-hidden'));
+  }
+
   /* ── command palette (Ctrl/Cmd+K): fuzzy jump to any module/section/entry ── */
   var overlay = $('#paletteOverlay'), pInput = $('#paletteInput'), pResults = $('#paletteResults');
   var paletteIndex = null, pSelected = 0, pLastFocus = null;
@@ -2155,6 +2180,7 @@ PAGE_TEMPLATE = r"""<!DOCTYPE html>
 <style id="v6-features">
 __V6CSS__</style>
 <script>__HEADJS__</script>
+<script>__HEADJS2__</script>
 </head>
 <body>
 <a href="#mainContent" class="skip-link">Skip to notes</a>
@@ -2170,7 +2196,7 @@ __V6CSS__</style>
       <button type="button" class="ctrl-btn" id="paletteBtn" title="Command palette (Ctrl/Cmd+K)">⌘K<span> Jump to…</span></button>
       <button type="button" class="ctrl-btn" id="collapseAllBtn"><span>Collapse </span>all</button>
       <button type="button" class="ctrl-btn" id="expandAllBtn"><span>Expand </span>all</button>
-      <button type="button" class="ctrl-btn" id="focusBtn" title="Focus mode (F)" aria-label="Enter focus mode"><svg viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M1.5 4.5v-3h3M7.5 1.5h3v3M10.5 7.5v3h-3M4.5 10.5h-3v-3"/></svg><span> Focus</span></button>
+      <button type="button" class="ctrl-btn" id="focusBtn" title="Focus mode (F)" aria-label="Enter focus mode"><svg viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M1.5 4.5v-3h3M7.5 1.5h3v3M10.5 7.5v3h-3M4.5 10.5h-3v-3"/></svg><span> Focus</span></button>__VARSBTN__
     </div>
   </div>
 __VARS__
@@ -2200,7 +2226,7 @@ __MODULES__
 </body>
 </html>
 """
-_PAGE_RE = re.compile(r"__(TITLE|SUBTITLE|DATE|NAV|MODULES|DATA|CSS|JS|VARS|POLISH|NAVCSS|HEADJS|JS2|V6CSS)__")
+_PAGE_RE = re.compile(r"__(TITLE|SUBTITLE|DATE|NAV|MODULES|DATA|CSS|JS|VARS|VARSBTN|POLISH|NAVCSS|HEADJS|HEADJS2|JS2|V6CSS)__")
 
 
 def esc(s) -> str:
@@ -2264,7 +2290,7 @@ def _vars_html(variables: list) -> str:
         f'<label class="var-item"><span>${esc(v["name"])}</span>'
         f'<input type="text" data-var="{esc(v["name"])}" value="{esc(v["value"])}" '
         f'spellcheck="false" autocomplete="off"></label>' for v in variables)
-    return ('<div class="var-bar"><span class="var-title">VARS</span>' + items +
+    return ('<div class="var-bar" id="varsBar"><span class="var-title">VARS</span>' + items +
             '<button type="button" class="var-reset" title="Restore default values">reset</button></div>')
 
 
@@ -2287,7 +2313,8 @@ def build_page(doc: dict) -> str:
         "NAV": "".join(f'<a href="#{esc(m["id"])}">{nav_label(m)}</a>' for m in doc["modules"]),
         "MODULES": "\n".join(_module_html(m, i + 1, names) for i, m in enumerate(doc["modules"])),
         "DATA": data, "CSS": _FONT_FACE_CSS + BASE_CSS + size_css, "JS": BASE_JS, "VARS": _vars_html(variables),
-        "POLISH": POLISH_CSS, "NAVCSS": NAV_CSS, "HEADJS": HEAD_SCRIPT, "JS2": EXTRA_JS, "V6CSS": V6_CSS,
+        "POLISH": POLISH_CSS, "NAVCSS": NAV_CSS, "HEADJS": HEAD_SCRIPT, "HEADJS2": HEAD_SCRIPT_VARS, "JS2": EXTRA_JS, "V6CSS": V6_CSS,
+        "VARSBTN": VARS_TOGGLE_BTN if variables else "",
     }
     return _PAGE_RE.sub(lambda mo: parts[mo.group(1)], PAGE_TEMPLATE)
 
