@@ -7,7 +7,7 @@ Everything lives in this one file: GUI, HTML/CSS/JS template, parser.
 
 Install:   pip install PyQt6
 Optional:  pip install beautifulsoup4     (only needed to open OLD-format files)
-Run:       python3 NOTES-CREATOR.py [notes.html]
+Run:       python3 NOTE-FORGE-V14.py [notes.html]
 
 How it keeps your notes safe
   * The generated HTML embeds the full data as JSON  -> lossless re-open.
