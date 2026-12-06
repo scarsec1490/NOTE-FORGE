@@ -1,13 +1,24 @@
 #!/usr/bin/env python3
 """
-NOTE-FORGE  V14  —  single-file notes editor (CPENT-style HTML output)
-(V14 = V14 tool + the V2 page template: starred notes, module cross-fade, focus mode, VARS functionality)
+NOTE-FORGE  V22  —  single-file notes editor (Advanced-Level HTML output)
+(V22 = V21 + an optional LIGHT THEME. A sun / moon switch in the top bar flips the desktop UI between the
+ original dark theme (switch OFF, the default) and a new light theme (switch ON); Ctrl+Shift+T does the same.
+ The choice is remembered. Dark is exactly V21. Parser, data model, autosave, backups, shortcuts and the saved
+ HTML output are untouched (byte-for-byte the same as V21).
+(V21 = V20 + a visual-only polish pass on the desktop UI: richer button / row / menu / scrollbar states,
+ gradient plates, a second ambient glow on the backdrop, hover glow on home cards, an outline on the selected
+ sidebar row and a lit edge under the top bar. Palette, layout metrics, data model, parser, autosave, backups,
+ shortcuts and the saved HTML output are untouched (byte-for-byte the same as V20).
+ V20 = V19 + the NOTE-FORGE logo (embedded) in the UI; nothing else changed.
+ V19 = V18 with a more detailed desktop UI only: document plate, framed action tray, edge rulers, id chips,
+ editor statistics strip, framed list panels with empty-state hints, feature strip on the home screen.
+ Saved HTML output is byte-for-byte the same as V18.)
 ================================================================
 Everything lives in this one file: GUI, HTML/CSS/JS template, parser.
 
 Install:   pip install PyQt6
 Optional:  pip install beautifulsoup4     (only needed to open OLD-format files)
-Run:       python3 NOTE-FORGE-V14.py [notes.html]
+Run:       python3 NOTE-FORGE-V22.py [notes.html]
 
 How it keeps your notes safe
   * The generated HTML embeds the full data as JSON  -> lossless re-open.
@@ -41,6 +52,12 @@ Lists and sizes (like Word)
     themselves automatically.
   * Font size by number: type any size (6-120) in the Size box and press
     Enter, or use A- / A+ (Ctrl+[ and Ctrl+]). Normal text is 12.
+
+Click-to-copy snippets  (new in V15)
+  * Select part of a command and press the  Copy  button in the Format bar
+    (or Ctrl+Shift+C). In the saved .html that part is tinted; hovering it shows
+    a small COPY button that copies just that snippet (with $VARS substituted).
+    Press the button again on the same text to remove it.
 """
 from __future__ import annotations
 
@@ -62,18 +79,1287 @@ from pathlib import Path
 
 # (beautifulsoup4 is imported lazily inside _parse_legacy: only old files need it)
 
-from PyQt6.QtCore import QMimeData, QRect, QSettings, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import (QColor, QFont, QKeySequence, QPainter, QPalette,
-                         QShortcut, QTextBlockFormat, QTextCharFormat, QTextCursor,
-                         QTextListFormat, QIntValidator)
+from PyQt6.QtCore import (QEasingCurve, QEvent, QMimeData, QPointF, QRect, QRectF, QSettings, QSize, Qt, QTimer,
+                          QVariantAnimation, pyqtSignal)
+from PyQt6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPalette,
+                         QPen, QRadialGradient, QShortcut, QTextBlockFormat, QTextCharFormat,
+                         QTextCursor, QTextFormat, QTextListFormat, QIntValidator)
 from PyQt6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame,
+    QAbstractButton, QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame,
     QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow,
     QMenu, QMessageBox, QPlainTextEdit, QPushButton, QStackedLayout, QStackedWidget,
-    QTextEdit,
-    QTabWidget, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem,
+    QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTextEdit,
+    QTabWidget, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator,
     QVBoxLayout, QWidget, QFileDialog,
 )
+
+# ═════════════════════════════════════════════════════════════════════
+#  LOGO (V20) — NOTE-FORGE.ico embedded so the script stays a single file
+# ═════════════════════════════════════════════════════════════════════
+import base64 as _b64
+_LOGO_ICO_B64 = (
+    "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"
+    "BWloKyD79Jb6O1VFUQQF6u+dJji19f+oQ7V+rRoNc+Yxn+bmy0uLz14pF+tq9eR1BmFKAJzKKk/oSY576bKvjJl1J/SNP1lNlQJv"
+    "ftsJjKQHMUYRMY0HjXkqRgwORRBRVBGH4hAE6yyiPgaDtRZnFecU1FAOJ3RoV0mCoXzPt//37zKyUr5YBwEH8rqAMCXfup8e29Wl"
+    "Xil+cXmoe50XecFhHaf5w7k+P2TCD13VDwn9SEI/ktiPJfFjsX4kiW+N8xNjPeepbwXfifgJ6ieqfqLOt6q+Q32H8xXrO2LfiQTZ"
+    "Fs8b3kXU3H/sF35w2eZvykqxuhrzCnFIOICgPtXgomvWiB2vlRka6TNaydBbGWS82o+o4FyC2gRnE2wSkSQR1sYkSUwch/W/k4gk"
+    "CUniEGvj+r22fp9NIqxLsDbBWYuzjlSAtHfi9z4XRvkXl/zT9ZdtueLPgKAcgGtM1gWk8azdn9xw/KPP3tQ6Fi9RrXrie4IdCahV"
+    "Q3zfa5ivA1VEpO77si/+KXbfaKr1GTtX939V1NVdwzmLIKgqxij5PDR3Wn/npiSaObboH370ja2+rJS/rwdGfU3uMCkL6O7uFkH0"
+    "7MWXf+uuDd9c/75Prphz42136ulnv18WH7uUQw5ZQqk0iCKNFa/iNMa6iCSpNR5VrAtJbI04rhAnVeK40rgWYpMI5+qWY22CquKs"
+    "IwggV4BsVih0On/r721UW7fwwn/92rZrVq4Uq4roa9iWJ2MB0tPT47pR/66hb7ynPDhm777qYXfPz+7zNj/zJJVShfHyHjzP4GyC"
+    "YjhkwTlk0m1YlwAOre97jeEU1QTU1V0GB87hXIyqRTVh+4t3kCQlVB2e8fF8SKUhnRUKs9TftG48OqjWdMF1l2z3ROQTqmpUFDkA"
+    "S5iUCygqwip3Uk0qXhx7ax/9gUaexbMemVQzmovIZVvrCqvBxgHWZLAurpu2KlDfvRQLum+7A3UJikWd4lRxzmJd3YUARkb7yWXA"
+    "C0CdRcUj3Wb8DQ8/Ey0Isx//3pe2+iJyXnd3t6FHmao7TAYAFVYZ6HHbo9M/3xs9eUlL6+zFmcyEsQMeLbmDKOd24Zxr+HTIc1uv"
+    "rg+trgFg41nrEDSUE1XV/VcbgDiXYDyDEY98uol7Nq3hnY99gEPnrCDJQJKDuBAQzen0tz/9bJRKZc/9cXc1+MiqzDmwSnqmCMJU"
+    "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"
+    "sZ7+JKF67vmkwdtd73q/T//ps21GDn1K84jD/57LL3d84xuetWpZvXq/82O/aYDVrDYXrbxI5OtSjMp8yjGHmMHzl8uJH5nRrX5X"
+    "tN5U+0oQOSmPlHG+Qydt4VxK5jpF23Xeih2CI4qivDnDO5KkSrNZZ/HiUc5/2stY+6V/J85iSmaERPupmBHKzCPWIcoyQKRVrJQx"
+    "kqBBCOoQioESPuH42iOY7OzlBvcVgmmxw93CoceNcMpp59FMW1x3/c/YvvlOqrUhvM+haWNjWu1GHjoaS9GxAibvdZDRUXRgiOAN"
+    "OtNQqQyoxHGzuvO+v5jcueFnwDYAVC0XXaSsWbNfIOT9IgCrUbOmmJEe8fJT//yM89/2pPMeccEhj55fundqk59gimbakFYrxbkO"
+    "MzMztJptmq08795pt2g06rRaLYL33HfvRu68ez2RjfKK3+BJ4hrN5hTzR5egnTLSKlG2w5R1mKpZRNUs0gqjUmaUigwQSx+WhBAC"
+    "rTBNO0yQ6TipTtL00ywtHQUac2u6jszMsCu9jaMfcTinnvF0fnbpWrZtuYNq3xCqnhCg02lw9llP5vAVx6F4klIJYyO85qPqEE+w"
+    "EWlSoV3rY6pUQofny9Yli2VjfWbc/egnX84u/sSnYGJDftNWm/0hBPtBAFRA9HD+9rTnn3LGW57+tJNWnvW8ZZYqodHM/E2T99jd"
+    "rSlUoV5vMTPTJOs40k4bl+WlWI16k5mZBi7LK3KCV+7ZdCvrb7wsXxlb7JqJzaA02xkGQ40lVFlIjUOocihDHM6IOZyhaDFD0SCD"
+    "UUyfNXhV9rRT9nam2KvbmGAzTe5nL7dRIqHEMGPcgo8nGctu5bTTz2ZiaoqNd15LX/9IoQECL3vJGzjtzPOYnJlENWDjfOyryzJS"
+    "l9HOHA0P0z4wY2MmagNMzBumsXih5/gl8dSwZfz6O9rtH/78m+lXv/NJNnznKmYLl/YZ7VMB6J78p8/7yHtf8Yxn/eUzzjnCTCZT"
+    "4au/+IG/fP3Vdryxk1DK8qmZxfzcvAcv4H2HoHkZVpZmxdgWT+bySVtJXGFifA/tdh1jrKoi1dI8jjrqNJYsWcDo4CEsqC1mMBml"
+    "lowwUplPrTxAfxLTV4ZymWI7mFJvKJP1wHSWMt3Yy9j0DvY0t7Ojvo3xsQZ77p/inh3X0konacsuStWEdrtBkpTpdJocveJUFiwc"
+    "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"
+)
+
+
+@lru_cache(maxsize=1)
+def logo_icon():
+    """QIcon with every size stored in the embedded NOTE-FORGE.ico (needs a running QApplication)."""
+    import struct
+    from PyQt6.QtGui import QIcon, QPixmap
+    data = _b64.b64decode("".join(_LOGO_ICO_B64))
+    ic = QIcon()
+    try:
+        count = struct.unpack_from("<H", data, 4)[0]
+        for i in range(count):                                   # ICONDIRENTRY: 16 bytes each
+            size, offset = struct.unpack_from("<II", data, 6 + i * 16 + 8)
+            pm = QPixmap()
+            if pm.loadFromData(data[offset:offset + size]) and not pm.isNull():
+                ic.addPixmap(pm)
+    except Exception:
+        pass
+    if ic.isNull():                                              # fallback: let Qt read the first image
+        pm = QPixmap()
+        pm.loadFromData(data, "ICO")
+        ic = QIcon(pm)
+    return ic
+
+
+def logo_pixmap(size: int):
+    """Logo scaled crisply for a label of roughly `size` px (accounts for HiDPI)."""
+    from PyQt6.QtGui import QPixmap
+    app = QApplication.instance()
+    dpr = app.devicePixelRatio() if app and hasattr(app, "devicePixelRatio") else 1.0
+    px = int(round(size * max(1.0, dpr)))
+    pm = logo_icon().pixmap(QSize(px, px))
+    pm.setDevicePixelRatio(max(1.0, dpr))
+    return pm
+
 
 # ═════════════════════════════════════════════════════════════════════
 #  CONSTANTS
@@ -85,6 +1371,63 @@ G = {
     "accent": "#7c6af7", "teal": "#5eead4", "orange": "#f97316",
     "green": "#34d399", "red": "#fb7185", "yellow": "#fbbf24",
 }
+
+# ═════════════════════════════════════════════════════════════════════
+#  V22 — LIGHT THEME: palette pairs and translation helpers
+#  G is the LIVE palette (painters and f-strings read it at use time). G_DARK is the original palette and is never
+#  edited. Every dark colour has exactly one light partner, so styles can be converted in both directions.
+# ═════════════════════════════════════════════════════════════════════
+G_DARK = dict(G)
+G_LIGHT = {
+    "bg": "#edf0f7", "bg2": "#f7f8fc", "bg3": "#fbfcff",
+    "border": "#dbe0ec", "border2": "#c6cde0",
+    "text": "#1b2033", "muted": "#566079", "dim": "#7a849b",
+    "accent": "#6552e8", "teal": "#0f8579", "orange": "#e2570b",
+    "green": "#047857", "red": "#e11d48", "yellow": "#b45309",
+}
+THEME = {"name": "dark"}
+
+_LIT_PAIRS = (                                   # literal dark colours used by the UI -> light partner
+    ("#1f2434", "#fefefe"), ("#171b26", "#fdfdfe"), ("#161a25", "#fcfcfe"), ("#12151d", "#f3f5fb"),
+    ("#10131a", "#f5f6fc"), ("#1e2332", "#fdfdff"), ("#283049", "#f3f1ff"), ("#151925", "#e4e8f3"),
+    ("#2c3348", "#e9ecf5"), ("#3a4259", "#a9b2cc"), ("#a8d9ff", "#1f4f8f"), ("#a89cf7", "#5b45d6"),
+    ("#c792ea", "#8b3fcf"), ("#fb923c", "#dd5a10"),
+)
+_RGBA_PAIRS = (                                  # rgba( r,g,b, prefixes (alpha stays as written)
+    ("rgba(124,106,247,", "rgba(101,82,232,"), ("rgba(251,113,133,", "rgba(225,29,72,"),
+    ("rgba(251,191,36,", "rgba(180,83,9,"), ("rgba(255,255,255,", "rgba(27,32,51,"),
+    ("rgba(46,53,72,", "rgba(198,205,224,"), ("rgba(52,211,153,", "rgba(4,120,87,"),
+    ("rgba(94,234,212,", "rgba(15,133,121,"),
+)
+_HEX_PAIRS = [(G_DARK[k], G_LIGHT[k]) for k in G_DARK] + list(_LIT_PAIRS)
+_HEX_TO_LIGHT = {a.lower(): b for a, b in _HEX_PAIRS}
+_HEX_TO_DARK = {b.lower(): a for a, b in _HEX_PAIRS}
+_RGBA_TO_LIGHT = dict(_RGBA_PAIRS)
+_RGBA_TO_DARK = {b: a for a, b in _RGBA_PAIRS}
+_HEX_RX = re.compile(r"#[0-9a-fA-F]{6}(?![0-9a-fA-F])")
+_RGBA_RX = re.compile(r"rgba\(\d+,\d+,\d+,")
+
+
+def retheme(text: str, to: str) -> str:
+    """Convert every themed colour inside a stylesheet / rich-text string to theme `to` ("dark" | "light")."""
+    if not text:
+        return text
+    hx, rg = (_HEX_TO_LIGHT, _RGBA_TO_LIGHT) if to == "light" else (_HEX_TO_DARK, _RGBA_TO_DARK)
+    text = _HEX_RX.sub(lambda m: hx.get(m.group(0).lower(), m.group(0)), text)
+    return _RGBA_RX.sub(lambda m: rg.get(m.group(0), m.group(0)), text)
+
+
+def theme_color(c, to: str):
+    """One colour (#rrggbb) converted to theme `to`; anything else is returned unchanged."""
+    if not isinstance(c, str) or len(c) != 7 or not c.startswith("#"):
+        return c
+    return (_HEX_TO_LIGHT if to == "light" else _HEX_TO_DARK).get(c.lower(), c)
+
+
+def tc(c):
+    """A dark-theme literal colour converted for the theme that is active right now (None passes through)."""
+    return theme_color(c, THEME["name"])
+
 
 MODULE_COLORS = {
     "teal":   {"bg": "rgba(94,234,212,.15)",  "color": "#5eead4", "hbg": "rgba(94,234,212,.04)"},
@@ -222,7 +1565,7 @@ _TOKEN = re.compile(
     r'|(?P<word>[A-Za-z_][\w.+-]*)'
 )
 _CLS = {"comment": "c", "str": "s", "ip": "p", "flag": "f", "val": "v", "word": "k"}
-_FMT_TAG = re.compile(r'(<span class="(?:h1|h2|h3|b|it|sm|lg|kw|fs\d{1,3}|[uo]l[1-3])">|</span>)')
+_FMT_TAG = re.compile(r'(<span class="(?:h1|h2|h3|b|it|sm|lg|kw|cp|fs\d{1,3}|[uo]l[1-3])">|</span>)')
 _FS_USED = re.compile(r'<span class="fs(\d{1,3})">')
 
 
@@ -1449,6 +2792,136 @@ html.focus-mode .focus-exit{display:inline-flex}
 """
 
 
+CP_CSS = r"""
+/* ═══ V15: click-to-copy snippets (.cp) + tighter note spacing ═══ */
+.entry-content .cp{
+  background:rgba(94,234,212,.09);border-radius:4px;padding:1px 4px;margin:0 -1px;
+  box-shadow:inset 0 -1px 0 rgba(94,234,212,.38);cursor:pointer;
+  -webkit-box-decoration-break:clone;box-decoration-break:clone;
+  transition:background .15s var(--ease,ease),box-shadow .15s var(--ease,ease);
+}
+.entry-content .cp:hover,.entry-content .cp:focus-visible{background:rgba(94,234,212,.18);box-shadow:inset 0 -1px 0 rgba(94,234,212,.7)}
+.entry-content .cp:focus-visible{outline:2px solid rgba(94,234,212,.5);outline-offset:1px}
+.entry-content .cp.cp-flash{background:rgba(52,211,153,.32)}
+.cp-pop{
+  position:fixed;left:0;top:0;z-index:400;display:inline-flex;align-items:center;gap:5px;
+  font-family:var(--sans);font-weight:650;font-size:10px;letter-spacing:.08em;line-height:1;
+  padding:5px 10px;border-radius:999px;border:1px solid rgba(255,255,255,.14);
+  background:#1a1e2a;color:#c0c6d3;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.45);
+  opacity:0;visibility:hidden;transform:translateY(3px);pointer-events:none;
+  transition:opacity .14s ease,transform .14s ease,visibility 0s linear .14s,background .15s,color .15s;
+}
+.cp-pop.show{opacity:1;visibility:visible;transform:none;pointer-events:auto;transition-delay:0s}
+.cp-pop:hover{background:#262c3d;color:#5eead4}
+.cp-pop.copied{color:var(--green,#34d399);border-color:rgba(52,211,153,.4)}
+.cp-pop.warn{color:var(--yellow,#fbbf24);border-color:rgba(251,191,36,.4)}
+.cp-pop svg{width:11px;height:11px;fill:none;stroke:currentColor;stroke-width:1.2;display:block}
+@media (prefers-reduced-motion:reduce){.cp-pop,.entry-content .cp{transition:none}}
+@media print{.cp-pop{display:none!important}.entry-content .cp{background:none!important;box-shadow:none!important;padding:0!important;margin:0!important}}
+
+/* line spacing: compact, even rhythm (overrides the earlier loose 1.8-1.85 values) */
+.entry-content{line-height:1.55;padding:16px 22px}
+.entry-content .h1{line-height:1.25;margin:12px 0 4px}
+.entry-content .h2{line-height:1.3;margin:10px 0 3px}
+.entry-content .h3{line-height:1.35;margin:8px 0 2px}
+.entry-content>.h1:first-child,.entry-content>.h2:first-child,.entry-content>.h3:first-child{margin-top:0}
+.entry-content .ul1,.entry-content .ul2,.entry-content .ul3,
+.entry-content .ol1,.entry-content .ol2,.entry-content .ol3{line-height:1.5;margin-bottom:0}
+.entry-content .sm,.entry-content .lg{line-height:1.4}
+.entry-content span[class^="fs"]{line-height:1.3}
+@media (max-width:900px){.entry-content{line-height:1.55;padding:14px 16px}}
+"""
+
+CP_JS = r"""
+;(function () {
+  'use strict';
+  try {
+    var pop = document.createElement('button');
+    pop.type = 'button'; pop.className = 'cp-pop';
+    pop.innerHTML = '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><path d="M8 4V2.5A1.5 1.5 0 0 0 6.5 1h-4A1.5 1.5 0 0 0 1 2.5v4A1.5 1.5 0 0 0 2.5 8H4"/></svg><span>COPY</span>';
+    document.body.appendChild(pop);
+    var label = pop.querySelector('span'), cur = null, hideT, revertT;
+    var SEL = '.entry-content .cp';
+
+    function setLabel(t, cls) { label.textContent = t; pop.classList.remove('copied', 'warn'); if (cls) pop.classList.add(cls); }
+    function hide() { pop.classList.remove('show'); cur = null; }
+    function scheduleHide() {
+      clearTimeout(hideT);
+      hideT = setTimeout(hide, (pop.classList.contains('copied') || pop.classList.contains('warn')) ? 900 : 160);
+    }
+    function place(el, y) {
+      var rs = el.getClientRects(); if (!rs.length) { hide(); return; }
+      var r = rs[0];
+      for (var i = 0; i < rs.length; i++) if (y >= rs[i].top && y <= rs[i].bottom) { r = rs[i]; break; }
+      var pw = pop.offsetWidth, ph = pop.offsetHeight;
+      var hdr = document.querySelector('.top');
+      var minTop = hdr ? hdr.getBoundingClientRect().bottom + 4 : 4;
+      var left = Math.max(6, Math.min(Math.round(r.right - pw), window.innerWidth - pw - 6));
+      var top = r.top - ph + 2;
+      if (top < minTop) top = r.bottom - 2;
+      top = Math.min(top, window.innerHeight - ph - 6);
+      pop.style.left = left + 'px'; pop.style.top = Math.round(top) + 'px';
+    }
+    function show(el, y) {
+      clearTimeout(hideT);
+      if (cur !== el) { clearTimeout(revertT); setLabel('COPY'); }
+      cur = el; place(el, y); pop.classList.add('show');
+    }
+    function snippet(el) { return el.textContent.replace(/^\s+|\s+$/g, ''); }
+    function copyText(text, ok, fail) {
+      function fallback() {
+        var ta = document.createElement('textarea'), done = false;
+        ta.value = text; ta.style.cssText = 'position:fixed;opacity:0';
+        document.body.appendChild(ta); ta.select();
+        try { done = document.execCommand('copy'); } catch (_) {}
+        document.body.removeChild(ta);
+        done ? ok() : fail();
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, fallback);
+      else fallback();
+    }
+    function doCopy(el) {
+      var unset = el.querySelectorAll('mark.x:not(.set)').length;
+      copyText(snippet(el), function () {
+        setLabel(unset ? 'COPIED · ' + unset + ' UNSET' : 'COPIED', unset ? 'warn' : 'copied');
+        el.classList.add('cp-flash'); setTimeout(function () { el.classList.remove('cp-flash'); }, 500);
+        clearTimeout(revertT); revertT = setTimeout(function () { setLabel('COPY'); }, 1600);
+      }, function () {                                   /* clipboard blocked: select it so Ctrl+C works */
+        try { var rg = document.createRange(); rg.selectNodeContents(el); var s = getSelection(); s.removeAllRanges(); s.addRange(rg); } catch (_) {}
+        setLabel('PRESS CTRL+C');
+      });
+    }
+
+    document.addEventListener('mouseover', function (e) {
+      var t = e.target; if (!t || !t.closest) return;
+      var c = t.closest(SEL);
+      if (c) show(c, e.clientY);
+      else if (cur && !t.closest('.cp-pop')) scheduleHide();
+    }, {passive: true});
+    document.addEventListener('click', function (e) {          /* touch screens have no hover: tap shows it */
+      var c = e.target && e.target.closest ? e.target.closest(SEL) : null;
+      if (c && !(getSelection && String(getSelection()))) show(c, e.clientY);
+    });
+    pop.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    pop.addEventListener('mouseenter', function () { clearTimeout(hideT); });
+    pop.addEventListener('mouseleave', scheduleHide);
+    pop.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); if (cur) doCopy(cur); });
+    window.addEventListener('scroll', hide, {passive: true, capture: true});
+    window.addEventListener('resize', hide);
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') hide();
+      else if (e.key === 'Enter' && cur && e.target === cur) { e.preventDefault(); doCopy(cur); }
+    });
+    Array.prototype.forEach.call(document.querySelectorAll(SEL), function (n) {   /* keyboard: Tab to a snippet, Enter copies */
+      n.tabIndex = 0;
+      n.addEventListener('focus', function () { var r = n.getBoundingClientRect(); show(n, r.top + 1); });
+      n.addEventListener('blur', scheduleHide);
+    });
+  } catch (err) { /* the copy buttons are optional: never break the page */ }
+})();
+"""
+
+
 HEAD_SCRIPT = r"""try{if(localStorage.getItem("nn-navigator-minimized")==="1")document.documentElement.classList.add("nav-min")}catch(e){}"""
 HEAD_SCRIPT_VARS = r"""try{if(localStorage.getItem("nn-vars-hidden")==="1")document.documentElement.classList.add("vars-hidden")}catch(e){}"""
 
@@ -2208,7 +3681,7 @@ __VARS__
     <main class="container" id="mainContent">
 __MODULES__
     </main>
-    <div class="footer">__TITLE__ · Created By ShahidKhan (ScarSec) · __DATE__</div>
+    <div class="footer">__TITLE__ · CREATED BY SHAHIDKHAN (SCARSEC) · __DATE__</div>
   </div>
 </div>
 <div class="palette-overlay" id="paletteOverlay" hidden>
@@ -2313,7 +3786,7 @@ def build_page(doc: dict) -> str:
         "NAV": "".join(f'<a href="#{esc(m["id"])}">{nav_label(m)}</a>' for m in doc["modules"]),
         "MODULES": "\n".join(_module_html(m, i + 1, names) for i, m in enumerate(doc["modules"])),
         "DATA": data, "CSS": _FONT_FACE_CSS + BASE_CSS + size_css, "JS": BASE_JS, "VARS": _vars_html(variables),
-        "POLISH": POLISH_CSS, "NAVCSS": NAV_CSS, "HEADJS": HEAD_SCRIPT, "HEADJS2": HEAD_SCRIPT_VARS, "JS2": EXTRA_JS, "V6CSS": V6_CSS,
+        "POLISH": POLISH_CSS, "NAVCSS": NAV_CSS, "HEADJS": HEAD_SCRIPT, "HEADJS2": HEAD_SCRIPT_VARS, "JS2": EXTRA_JS + "\n" + CP_JS, "V6CSS": V6_CSS + CP_CSS,
         "VARSBTN": VARS_TOGGLE_BTN if variables else "",
     }
     return _PAGE_RE.sub(lambda mo: parts[mo.group(1)], PAGE_TEMPLATE)
@@ -2477,7 +3950,8 @@ QPushButton#btnDanger:disabled {{ color:{G['dim']}; border-color:{G['border']}; 
 
 /* Lists / trees: rounded, borderless rows (Notes-style selection pills) */
 QTreeWidget {{ background-color:{G['bg2']}; border:1px solid {G['border']}; border-radius:10px; outline:none; padding:6px; }}
-QTreeWidget#sidebarTree {{ background-color:transparent; border:none; padding:2px 0; }}
+QTreeWidget#sidebarTree {{ background-color:{G['bg']}; border:1px solid {G['border']}; border-radius:10px; padding:4px; }}
+QTreeWidget#sidebarTree:focus {{ border-color:rgba(124,106,247,0.55); }}
 QTreeWidget::item {{ padding:6px 8px; border:none; border-radius:7px; margin:1px 0; }}
 QTreeWidget::item:hover {{ background-color:rgba(255,255,255,0.045); }}
 QTreeWidget::item:selected {{ background-color:rgba(124,106,247,0.20); color:{G['text']}; }}
@@ -2531,6 +4005,146 @@ QTableWidget::item {{ padding:6px 8px; }}
 QTableWidget::item:selected {{ background-color:rgba(124,106,247,0.20); color:{G['text']}; }}
 QHeaderView::section {{ background-color:{G['bg3']}; color:{G['muted']}; border:none; border-bottom:1px solid {G['border']}; padding:7px 10px; font-size:11px; font-weight:600; }}
 QToolTip {{ background:{G['bg3']}; color:{G['text']}; border:1px solid {G['border2']}; border-radius:6px; padding:5px 8px; }}
+
+/* ── Detail pass: structural borders, rules, badges (palette unchanged) ── */
+QFrame#accentRule {{ border:none; min-height:2px; max-height:2px;
+    background:qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 {G['accent']}, stop:0.45 {G['teal']}, stop:1 rgba(94,234,212,0)); }}
+QFrame#hairRule {{ border:none; min-height:1px; max-height:1px; background:{G['border']}; }}
+QFrame#fadeRule {{ border:none; min-height:1px; max-height:1px;
+    background:qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 {G['accent']}, stop:0.35 {G['border2']}, stop:1 rgba(46,53,72,0)); }}
+QFrame#vsep {{ border:none; min-width:1px; max-width:1px; min-height:18px; max-height:18px; background:{G['border2']}; margin:0 3px; }}
+QFrame#card {{ background-color:{G['bg2']}; border:1px solid {G['border']}; border-radius:12px; }}
+QFrame#card QLabel {{ background:transparent; border:none; }}
+QLabel#brandMark {{ background-color:rgba(124,106,247,0.14); color:{G['accent']}; border:1px solid rgba(124,106,247,0.50);
+    border-radius:9px; font-size:16px; min-width:32px; max-width:32px; min-height:32px; max-height:32px; }}
+QLabel#verChip {{ background-color:{G['bg3']}; color:{G['muted']}; border:1px solid {G['border2']}; border-radius:7px;
+    padding:1px 7px; font-size:10px; font-weight:600; }}
+QLabel#statusPill {{ background-color:{G['bg3']}; color:{G['muted']}; border:1px solid {G['border']}; border-radius:10px;
+    padding:2px 12px; font-size:12px; }}
+QLabel#kbd {{ background-color:{G['bg2']}; color:{G['muted']}; border:1px solid {G['border2']}; border-bottom:2px solid {G['border2']};
+    border-radius:6px; padding:2px 8px; font-size:11px; }}
+QLabel#kbdText {{ color:{G['dim']}; font-size:11px; }}
+QLabel#emptyRing {{ background-color:{G['bg2']}; color:{G['border2']}; border:1px dashed {G['border2']}; border-radius:44px;
+    font-size:38px; min-width:88px; max-width:88px; min-height:88px; max-height:88px; }}
+QLabel#panelTitle {{ font-size:22px; font-weight:600; border:none; border-left:4px solid {G['accent']}; padding-left:12px; }}
+QLabel#listHdr {{ color:{G['dim']}; font-size:11px; font-weight:600; margin-top:10px; padding-bottom:6px; border-bottom:1px solid {G['border']}; }}
+QTabBar::tab:selected {{ border:1px solid {G['border2']}; border-bottom:2px solid {G['accent']}; }}
+QDialog QLabel#dlgTitle {{ font-size:18px; font-weight:600; border-left:4px solid {G['accent']}; padding-left:11px; }}
+
+/* ── Forge pass: tonal depth, lit button edges, state colour. Same palette, same metrics. ── */
+QPushButton {{ background-color:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #1f2434, stop:1 {G['bg3']}); }}
+QPushButton#btnPrimary {{ background-color:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 rgba(124,106,247,0.24), stop:1 rgba(124,106,247,0.08));
+    border-bottom-color:rgba(124,106,247,0.85); }}
+QPushButton#btnGreen {{ background-color:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 rgba(52,211,153,0.22), stop:1 rgba(52,211,153,0.07));
+    border-bottom-color:rgba(52,211,153,0.80); }}
+QPushButton#btnDanger {{ background-color:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 rgba(251,113,133,0.22), stop:1 rgba(251,113,133,0.07));
+    border-bottom-color:rgba(251,113,133,0.80); }}
+QTabBar::tab:selected {{ background-color:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 rgba(124,106,247,0.18), stop:1 {G['bg3']}); }}
+QFrame#card {{ background-color:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #161a25, stop:1 {G['bg2']}); }}
+QGroupBox::title {{ color:{G['accent']}; }}
+QLabel#brandMark {{ background-color:qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(124,106,247,0.36), stop:1 rgba(94,234,212,0.14));
+    border:1px solid rgba(124,106,247,0.70); }}
+QLabel#heroMark {{ background-color:qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(124,106,247,0.30), stop:1 rgba(94,234,212,0.10));
+    color:{G['text']}; border:1px solid rgba(124,106,247,0.60); border-radius:18px; font-size:30px;
+    min-width:68px; max-width:68px; min-height:68px; max-height:68px; }}
+QLabel#taglinePill {{ background-color:{G['bg2']}; color:{G['muted']}; border:1px solid {G['border']}; border-radius:14px;
+    padding:5px 18px; font-size:13px; }}
+QLabel#hdrChip {{ border-radius:9px; font-size:16px; font-weight:600;
+    min-width:34px; max-width:34px; min-height:34px; max-height:34px; }}
+QLabel#panelTitle {{ border:none; padding-left:0px; }}
+QLabel#statusPill[state="dirty"] {{ color:{G['yellow']}; background-color:rgba(251,191,36,0.08); border-color:rgba(251,191,36,0.50); }}
+
+/* ── V18 detail pass: footer plate, breadcrumbs, dialog chips, tooltips, branch gutter. Palette unchanged. ── */
+QFrame#footer {{ background-color:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #12151d, stop:1 {G['bg']});
+    border:none; border-top:1px solid {G['border']}; }}
+QFrame#footer QLabel {{ background:transparent; border:none; }}
+QLabel#footPath {{ color:{G['muted']}; font-size:11px; }}
+QLabel#footStat {{ color:{G['dim']}; font-size:11px; }}
+QLabel#footState {{ font-size:11px; font-weight:600; }}
+QLabel#crumb {{ background-color:{G['bg2']}; color:{G['muted']}; border:1px solid {G['border']}; border-left:3px solid {G['accent']};
+    border-radius:8px; padding:5px 12px; font-size:12px; }}
+QLabel#dlgChip {{ background-color:rgba(124,106,247,0.12); color:{G['accent']}; border:1px solid rgba(124,106,247,0.50);
+    border-radius:9px; font-size:15px; min-width:30px; max-width:30px; min-height:30px; max-height:30px; }}
+QToolTip {{ border-left:3px solid {G['accent']}; }}
+QWidget#dlgHdr {{ background:transparent; }}
+QDialog QWidget#dlgHdr QLabel#dlgTitle {{ border:none; padding-left:0px; }}
+QMessageBox QPushButton, QDialogButtonBox QPushButton {{ min-width:84px; }}
+QTreeView::branch {{ background:transparent; }}
+QTabBar::tab:!selected {{ border-bottom:2px solid transparent; }}
+QPlainTextEdit:read-only {{ color:{G['muted']}; }}
+
+/* ── V19 detail pass: document plate, action tray, id chips, stat strip, list frames, spec strip.
+      Same palette, same weights (400/500/600); every raised surface = 1px border first, then a soft top highlight. ── */
+QFrame#docPlate {{ background-color:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #171b26, stop:1 {G['bg2']});
+    border:1px solid {G['border']}; border-radius:12px; }}
+QFrame#docPlate QLabel {{ background:transparent; border:none; }}
+QLabel#docTitle {{ font-size:14px; font-weight:600; color:{G['text']}; }}
+QLabel#docSub {{ font-size:11px; color:{G['muted']}; }}
+QLabel#docDot {{ font-size:11px; }}
+QFrame#tray {{ background-color:{G['bg']}; border:1px solid {G['border']}; border-radius:12px; }}
+QFrame#tray QPushButton {{ padding:6px 12px; }}
+QLabel#idChip {{ background-color:{G['bg2']}; color:{G['muted']}; border:1px solid {G['border2']}; border-radius:7px;
+    padding:3px 10px; font-size:11px; }}
+QFrame#statStrip {{ background-color:{G['bg2']}; border:1px solid {G['border']}; border-radius:9px; }}
+QFrame#statStrip QLabel {{ background:transparent; border:none; font-size:11px; }}
+QLabel#stripKey {{ color:{G['dim']}; }}
+QLabel#stripVal {{ color:{G['muted']}; font-weight:600; }}
+QLabel#stripMode {{ color:{G['muted']}; font-weight:500; }}
+QLabel#listCount {{ color:{G['dim']}; font-size:11px; margin-top:10px; padding-bottom:6px; border-bottom:1px solid {G['border']}; }}
+QTreeWidget#subList {{ background-color:{G['bg2']}; border:1px solid {G['border']}; border-radius:10px; padding:4px; }}
+QTreeWidget#subList::item {{ padding:7px 8px; margin:0; border-radius:0; }}
+QTreeWidget#subList::item:hover {{ background-color:rgba(255,255,255,0.03); }}
+QFrame#specStrip {{ background-color:{G['bg2']}; border:1px solid {G['border']}; border-radius:12px; }}
+QFrame#specStrip QLabel {{ background:transparent; border:none; }}
+QLabel#specGlyph {{ font-size:15px; }}
+QLabel#specTitle {{ font-size:12px; font-weight:600; color:{G['text']}; }}
+QLabel#specDesc {{ font-size:11px; color:{G['dim']}; }}
+QTreeWidget#sidebarTree::branch:selected:has-children:open, QTreeWidget#sidebarTree::branch:selected:has-children:closed,
+QTreeWidget#sidebarTree::branch:selected:!has-children, QTreeWidget#sidebarTree::branch:selected {{ background:{G['bg']}; }}
+QDialog QTableWidget {{ alternate-background-color:{G['bg3']}; }}
+QTabBar::tab:selected:hover {{ border-color:{G['accent']}; border-bottom:2px solid {G['accent']}; }}
+QPushButton:checked {{ border-color:rgba(124,106,247,0.55); }}
+
+/* ── V21 pass: state polish only. Same palette, same metrics; later rules refine, never replace, the ones above. ── */
+QPushButton:hover {{ background-color:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #283049, stop:1 {G['border']}); }}
+QPushButton:pressed {{ background-color:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 {G['bg']}, stop:1 #151925); }}
+QPushButton:default {{ border-color:rgba(124,106,247,0.55); }}
+QPushButton[ghost="true"]:hover {{ background-color:rgba(255,255,255,0.07); }}
+QPushButton#btnPrimary:pressed {{ background-color:rgba(124,106,247,0.30); }}
+QPushButton#btnGreen:pressed {{ background-color:rgba(52,211,153,0.26); }}
+QPushButton#btnDanger:pressed {{ background-color:rgba(251,113,133,0.26); }}
+
+QTreeWidget#sidebarTree::item:hover:!selected {{ background-color:rgba(255,255,255,0.05); }}
+QTreeWidget#sidebarTree::item:selected {{ background-color:qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 rgba(124,106,247,0.30), stop:1 rgba(124,106,247,0.08)); }}
+QTreeWidget#sidebarTree::item:selected:!active {{ background-color:rgba(124,106,247,0.14); }}
+QTreeWidget#subList::item:selected {{ background-color:rgba(124,106,247,0.16); }}
+
+QLineEdit:focus, QPlainTextEdit:focus {{ selection-background-color:rgba(124,106,247,0.45); }}
+QLineEdit#searchBox:hover {{ border-color:{G['border2']}; }}
+QLineEdit#searchBox:focus {{ border:1px solid {G['accent']}; background-color:{G['bg2']}; }}
+QComboBox:on {{ border:1px solid {G['accent']}; }}
+
+QTabBar::tab:hover:!selected {{ border-bottom:2px solid rgba(124,106,247,0.40); }}
+
+QScrollBar::handle:vertical {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 {G['border2']}, stop:1 #3a4259); }}
+QScrollBar::handle:horizontal {{ background:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 {G['border2']}, stop:1 #3a4259); }}
+QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover {{ background:rgba(124,106,247,0.60); }}
+QScrollBar::handle:vertical:pressed, QScrollBar::handle:horizontal:pressed {{ background:{G['accent']}; }}
+
+QMenu {{ background-color:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #1e2332, stop:1 {G['bg3']}); }}
+QMenu::item:selected {{ background-color:qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 rgba(124,106,247,0.32), stop:1 rgba(124,106,247,0.10)); }}
+QMenu::item:disabled {{ color:{G['dim']}; }}
+QToolTip {{ padding:6px 10px; border-radius:8px; }}
+
+QFrame#card, QFrame#docPlate {{ border-top-color:#2c3348; }}
+QFrame#tray {{ background-color:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #10131a, stop:1 {G['bg']}); }}
+QFrame#statStrip, QFrame#specStrip {{ background-color:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #161a25, stop:1 {G['bg2']}); }}
+QLabel#verChip {{ color:{G['accent']}; background-color:rgba(124,106,247,0.10); border-color:rgba(124,106,247,0.40); }}
+QLabel#statusPill {{ background-color:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #1f2434, stop:1 {G['bg3']}); }}
+QLabel#statusPill[state="dirty"] {{ background-color:rgba(251,191,36,0.08); }}
+QLabel#crumb {{ background-color:qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 rgba(124,106,247,0.10), stop:1 {G['bg2']}); }}
+QLabel#kbd {{ background-color:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #1a1e2a, stop:1 {G['bg2']}); }}
+QTableWidget::item:hover {{ background-color:rgba(255,255,255,0.04); }}
 """
 
 
@@ -2549,10 +4163,830 @@ class _LineNumberArea(QWidget):
         self.editor.line_number_area_paint_event(event)
 
 
+def _rule(kind: str = "hairRule") -> QFrame:
+    """Thin decorative divider (objectName picks the look in STYLESHEET)."""
+    f = QFrame()
+    f.setObjectName(kind)
+    f.setFixedHeight(2 if kind == "accentRule" else 1)
+    f.setFrameShape(QFrame.Shape.NoFrame)
+    return f
+
+
+def _vsep() -> QFrame:
+    f = QFrame()
+    f.setObjectName("vsep")
+    f.setFrameShape(QFrame.Shape.NoFrame)
+    return f
+
+
 def _mono(size: int) -> QFont:
     f = QFont("JetBrains Mono", size)
     f.setStyleHint(QFont.StyleHint.Monospace)
     return f
+
+
+# ═════════════════════════════════════════════════════════════════════
+#  FORGE DETAILS  (decorative only: lit corners, dot-grid backdrop, tree rails)
+# ═════════════════════════════════════════════════════════════════════
+KIND_ROLE = int(Qt.ItemDataRole.UserRole) + 1      # sidebar item kind: "module" / "section" / "entry"
+_HDR_GLYPH = {"Module": ("▣", G["accent"]), "Section": ("▸", G["teal"]), "Entry": ("›", G["green"])}
+
+
+def _rgba(hexcolor: str, a: float) -> str:
+    c = QColor(hexcolor)
+    return f"rgba({c.red()},{c.green()},{c.blue()},{a})"
+
+
+def _corner_path(corner: int, rect: QRectF, radius: float, arm: float) -> QPainterPath:
+    """Open L-shaped path hugging one rounded corner (0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left)."""
+    l, t, r, b = rect.left(), rect.top(), rect.right(), rect.bottom()
+    d = 2 * radius
+    pth = QPainterPath()
+    if corner == 0:
+        pth.moveTo(l, t + arm)
+        pth.lineTo(l, t + radius)
+        pth.arcTo(QRectF(l, t, d, d), 180, -90)
+        pth.lineTo(l + arm, t)
+    elif corner == 1:
+        pth.moveTo(r, t + arm)
+        pth.lineTo(r, t + radius)
+        pth.arcTo(QRectF(r - d, t, d, d), 0, 90)
+        pth.lineTo(r - arm, t)
+    elif corner == 2:
+        pth.moveTo(r, b - arm)
+        pth.lineTo(r, b - radius)
+        pth.arcTo(QRectF(r - d, b - d, d, d), 0, -90)
+        pth.lineTo(r - arm, b)
+    else:
+        pth.moveTo(l, b - arm)
+        pth.lineTo(l, b - radius)
+        pth.arcTo(QRectF(l, b - d, d, d), 180, 90)
+        pth.lineTo(l + arm, b)
+    return pth
+
+
+def _draw_corners(p: QPainter, widget_rect, radius: float, arm: float, colors, alpha: int = 255, width: float = 1.6):
+    """Light up the corners of a rounded box. colors = (TL, TR, BR, BL); None skips a corner."""
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    rect = QRectF(widget_rect).adjusted(0.5, 0.5, -0.5, -0.5)      # sit exactly on the 1px border
+    for i, col in enumerate(colors):
+        if not col:
+            continue
+        c = QColor(col)
+        c.setAlpha(alpha)
+        p.setPen(QPen(c, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawPath(_corner_path(i, rect, radius - 0.5, arm))
+    p.restore()
+
+
+def _draw_ruler(p: QPainter, rect, edge: str = "bottom", step: int = 8, tall: int = 8,
+                color: str | None = None, accent: str | None = None, strength: float = 1.0):
+    """Measuring-tape ticks along one edge that fade out left to right (decorative)."""
+    color = color or G["border2"]                  # V22: resolved at paint time so the theme can change
+    accent = accent or G["accent"]
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+    w = max(1, rect.width())
+    for n, x in enumerate(range(0, w, step)):
+        major, mid = n % 8 == 0, n % 4 == 0
+        ln = tall if major else (round(tall * 0.62) if mid else round(tall * 0.34))
+        fade = max(0.0, 1.0 - x / w)
+        c = QColor(accent if major else color)
+        c.setAlpha(int((170 if major else 105) * fade * strength))
+        p.setPen(QPen(c, 1))
+        xx = rect.left() + x
+        if edge == "bottom":
+            p.drawLine(xx, rect.bottom() - 1, xx, rect.bottom() - 1 - ln)
+        else:
+            p.drawLine(xx, rect.top(), xx, rect.top() + ln)
+    p.restore()
+
+
+class RulerStrip(QWidget):
+    """Thin ruler used under panel headings; ticks take the heading's colour."""
+
+    def __init__(self, color: str = G["accent"], parent=None):
+        super().__init__(parent)
+        self._color = color
+        self.setFixedHeight(9)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def paintEvent(self, _ev):
+        p = QPainter(self)
+        _draw_ruler(p, self.rect(), "top", step=8, tall=8, accent=self._color)
+
+
+class TopBar(QFrame):
+    """Top bar (styled by QSS) with a faint ruler along its bottom edge."""
+
+    def paintEvent(self, ev):
+        super().paintEvent(ev)
+        p = QPainter(self)
+        _draw_ruler(p, self.rect(), "bottom", step=8, tall=9, strength=0.9)
+        _lg = QLinearGradient(0, 0, self.width(), 0)                # V21: lit edge under the bar
+        _c0, _c1, _c2 = QColor(G["accent"]), QColor(G["teal"]), QColor(G["teal"])
+        _c0.setAlpha(160)
+        _c1.setAlpha(95)
+        _c2.setAlpha(0)
+        _lg.setColorAt(0.0, _c0)
+        _lg.setColorAt(0.4, _c1)
+        _lg.setColorAt(1.0, _c2)
+        p.fillRect(QRectF(0, self.height() - 1, self.width(), 1), QBrush(_lg))
+        p.setPen(QColor(255, 255, 255, 14))                      # V19: 1px top edge light
+        p.drawLine(0, 0, self.width(), 0)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)        # V19: two bolts in the bar's outer corners
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(G["border2"]))
+        for x in (7, self.width() - 7):
+            p.drawEllipse(QPointF(x, 8), 1.7, 1.7)
+
+
+class CornerOverlay(QWidget):
+    """Transparent overlay on an editor: lit corner brackets that brighten while the editor has focus."""
+
+    def __init__(self, host: QWidget, radius: float = 10, arm: float = 16, colors=None):
+        super().__init__(host)
+        self._host, self._radius, self._arm = host, radius, arm
+        self._colors = colors or (G["accent"], None, G["teal"], None)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        host.installEventFilter(self)
+        self._fit()
+
+    def _fit(self):
+        self.setGeometry(self._host.rect())
+        self.raise_()
+        self.show()
+
+    def eventFilter(self, obj, ev):
+        t = ev.type()
+        if t in (QEvent.Type.Resize, QEvent.Type.Show):
+            self._fit()
+        elif t in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
+            self.update()
+        return False
+
+    def paintEvent(self, _ev):
+        p = QPainter(self)
+        hot = self._host.hasFocus()
+        _draw_corners(p, self.rect(), self._radius, self._arm + (10 if hot else 0), self._colors,
+                      alpha=245 if hot else 175, width=1.9 if hot else 1.5)
+
+
+class ForgeDialog(QDialog):
+    """Dialog base: accent edge on top and registration corners (decorative only)."""
+
+    def paintEvent(self, ev):
+        super().paintEvent(ev)
+        p = QPainter(self)
+        g = QLinearGradient(0, 0, self.width(), 0)
+        a, t, z = QColor(G["accent"]), QColor(G["teal"]), QColor(G["teal"])
+        z.setAlpha(0)
+        g.setColorAt(0.0, a)
+        g.setColorAt(0.5, t)
+        g.setColorAt(1.0, z)
+        p.fillRect(QRectF(0, 0, self.width(), 2), QBrush(g))
+        _draw_corners(p, QRectF(self.rect()).adjusted(9, 11, -9, -9), 10, 18, (G["accent"], None, G["teal"], None), alpha=150)
+
+
+def _dlg_header(glyph: str, text: str) -> QWidget:
+    box = QWidget()
+    box.setObjectName("dlgHdr")
+    row = QHBoxLayout(box)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(12)
+    chip = QLabel(glyph)
+    chip.setObjectName("dlgChip")
+    chip.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    t = QLabel(text)
+    t.setObjectName("dlgTitle")
+    row.addWidget(chip)
+    row.addWidget(t)
+    row.addStretch()
+    return box
+
+
+def extra_css() -> str:
+    """Chevron arrows for combo boxes and the outline tree (PNG files written to the temp folder).
+    Needs a running QApplication; if anything fails the UI simply keeps the default arrows."""
+    try:
+        d = Path(tempfile.gettempdir()) / "note-forge-ui"
+        d.mkdir(exist_ok=True)
+
+        def chev(name: str, kind: str, color: str):
+            for scale, suffix in ((1, ""), (2, "@2x")):
+                img = QImage(12 * scale, 12 * scale, QImage.Format.Format_ARGB32)
+                img.fill(0)
+                p = QPainter(img)
+                p.setRenderHint(QPainter.RenderHint.Antialiasing)
+                p.setPen(QPen(QColor(color), 1.6 * scale, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                pts = ((2.5, 4.5), (6, 8), (9.5, 4.5)) if kind == "down" else ((4.5, 2.5), (8, 6), (4.5, 9.5))
+                p.drawLine(QPointF(pts[0][0] * scale, pts[0][1] * scale), QPointF(pts[1][0] * scale, pts[1][1] * scale))
+                p.drawLine(QPointF(pts[1][0] * scale, pts[1][1] * scale), QPointF(pts[2][0] * scale, pts[2][1] * scale))
+                p.end()
+                img.save(str(d / f"{name}{suffix}.png"))
+            return (d / f"{name}.png").as_posix()
+
+        sfx = "_light" if THEME["name"] == "light" else ""      # V22: separate files per theme (Qt caches by path)
+        down, right = chev("chev_down" + sfx, "down", G["muted"]), chev("chev_right" + sfx, "right", G["muted"])
+        return f"""
+QComboBox::drop-down {{ border:none; border-left:1px solid {G['border']}; width:24px; }}
+QComboBox::down-arrow {{ image:url("{down}"); width:12px; height:12px; }}
+QTreeView::branch:has-children:closed {{ image:url("{right}"); }}
+QTreeView::branch:has-children:open {{ image:url("{down}"); }}
+"""
+    except Exception:
+        return ""
+
+
+def _make_palette() -> QPalette:
+    pal = QPalette()
+    for role, key in ((QPalette.ColorRole.Window, "bg"), (QPalette.ColorRole.WindowText, "text"),
+                      (QPalette.ColorRole.Base, "bg2"), (QPalette.ColorRole.AlternateBase, "bg3"),
+                      (QPalette.ColorRole.Text, "text"), (QPalette.ColorRole.Button, "bg3"),
+                      (QPalette.ColorRole.ButtonText, "text"), (QPalette.ColorRole.Highlight, "accent"),
+                      (QPalette.ColorRole.HighlightedText, "bg")):
+        pal.setColor(role, QColor(G[key]))
+    if THEME["name"] == "light":
+        pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+    return pal
+
+
+def apply_theme(name: str) -> None:
+    """V22: switch the application-wide parts (live palette G, QPalette, stylesheet). STYLESHEET itself stays the
+    original dark text; the light one is derived from it, so dark is always exactly what V21 shipped."""
+    name = "light" if name == "light" else "dark"
+    THEME["name"] = name
+    G.update(G_LIGHT if name == "light" else G_DARK)
+    app = QApplication.instance()
+    if app is not None:
+        app.setPalette(_make_palette())
+        app.setStyleSheet(retheme(STYLESHEET, name) + extra_css())
+
+
+def _mix(a: str, b: str, t: float) -> QColor:
+    ca, cb = QColor(a), QColor(b)
+    return QColor(round(ca.red() + (cb.red() - ca.red()) * t), round(ca.green() + (cb.green() - ca.green()) * t),
+                  round(ca.blue() + (cb.blue() - ca.blue()) * t), round(ca.alpha() + (cb.alpha() - ca.alpha()) * t))
+
+
+class ThemeSwitch(QAbstractButton):
+    """V22: sun / moon switch for the top bar.  OFF = the original dark theme, ON = the light theme."""
+    W, H = 62, 30
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setCheckable(True)
+        self.setFixedSize(self.W, self.H)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setAccessibleName("Light theme")
+        self._t = 0.0                                          # 0 = dark / moon, 1 = light / sun
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(240)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(self._set_t)
+        self.toggled.connect(self._on_toggled)
+        self._retip()
+
+    def _retip(self):
+        self.setToolTip("Light theme is on  -  click to go back to dark   (Ctrl+Shift+T)" if self.isChecked()
+                        else "Switch to the light theme   (Ctrl+Shift+T)")
+
+    def _set_t(self, v):
+        self._t = float(v)
+        self.update()
+
+    def _on_toggled(self, on: bool):
+        self._anim.stop()
+        self._anim.setStartValue(self._t)
+        self._anim.setEndValue(1.0 if on else 0.0)
+        self._anim.start()
+        self._retip()
+
+    def set_state(self, on: bool):
+        """Follow the active theme without emitting toggled (used when the theme is set from code)."""
+        self.blockSignals(True)
+        self.setChecked(on)
+        self.blockSignals(False)
+        self._anim.stop()
+        self._t = 1.0 if on else 0.0
+        self._retip()
+        self.update()
+
+    def sizeHint(self):
+        return QSize(self.W, self.H)
+
+    def paintEvent(self, _ev):
+        t, W, H = self._t, float(self.W), float(self.H)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        track = QRectF(0.5, 0.5, W - 1, H - 1)
+        rad = (H - 1) / 2
+        g = QLinearGradient(0, 0, 0, H)                        # sky: night plate -> pale daylight
+        g.setColorAt(0, _mix("#262d48", "#efeaff", t))
+        g.setColorAt(1, _mix("#141826", "#d6e8ff", t))
+        p.setPen(QPen(_mix("#3a4259", "#b9c2dc", t), 1.0))
+        p.setBrush(g)
+        p.drawRoundedRect(track, rad, rad)
+        p.setPen(Qt.PenStyle.NoPen)
+        star = QColor("#c9c2ff")                               # a few stars that fade out in daylight
+        for x, y, r in ((38, 9, 1.0), (47, 17, 0.8), (33, 20, 0.7), (51, 8, 0.7)):
+            star.setAlphaF(0.85 * (1 - t))
+            p.setBrush(star)
+            p.drawEllipse(QPointF(x, y), r, r)
+        cloud = QColor("#ffffff")                              # a soft cloud that fades in with daylight
+        cloud.setAlphaF(0.95 * t)
+        p.setBrush(cloud)
+        for x, y, w, h in ((16, 21, 11, 5), (21, 18, 8, 6), (12, 19, 6, 4)):
+            p.drawEllipse(QPointF(x, y), w / 2, h / 2)
+        kd = H - 8.0                                           # knob
+        cx = 4 + kd / 2 + t * (W - 8 - kd)
+        cy = H / 2
+        sh = QColor(0, 0, 0)
+        sh.setAlphaF(0.07)
+        p.setBrush(sh)
+        p.drawEllipse(QPointF(cx, cy + 1.2), kd / 2, kd / 2)
+        kg = QLinearGradient(cx, cy - kd / 2, cx, cy + kd / 2)
+        kg.setColorAt(0, _mix("#d9d3ff", "#ffffff", t))
+        kg.setColorAt(1, _mix("#b1a6ff", "#ffeec8", t))
+        p.setPen(QPen(_mix("#8d80f0", "#f0c36a", t), 1.0))
+        p.setBrush(kg)
+        p.drawEllipse(QPointF(cx, cy), kd / 2 - 0.5, kd / 2 - 0.5)
+        p.setPen(Qt.PenStyle.NoPen)
+        if t < 1.0:                                            # moon (crescent)
+            p.setOpacity(1 - t)
+            rm = kd * 0.27
+            moon = QPainterPath()
+            moon.addEllipse(QPointF(cx, cy), rm, rm)
+            bite = QPainterPath()
+            bite.addEllipse(QPointF(cx + rm * 0.55, cy - rm * 0.38), rm * 0.88, rm * 0.88)
+            p.setBrush(QColor("#4a3fb0"))
+            p.drawPath(moon.subtracted(bite))
+        if t > 0.0:                                            # sun (disc + 8 rays)
+            p.setOpacity(t)
+            p.setBrush(QColor("#f59e0b"))
+            p.drawEllipse(QPointF(cx, cy), kd * 0.17, kd * 0.17)
+            p.setPen(QPen(QColor("#f59e0b"), 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.save()
+            p.translate(cx, cy)
+            for _i in range(8):
+                p.drawLine(QPointF(0, -kd * 0.27), QPointF(0, -kd * 0.36))
+                p.rotate(45)
+            p.restore()
+        p.setOpacity(1.0)
+        if self.hasFocus() or self.underMouse():               # keyboard focus ring / hover hint
+            ring = QColor(G["accent"])
+            ring.setAlpha(230 if self.hasFocus() else 120)
+            p.setPen(QPen(ring, 1.6))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(track.adjusted(1, 1, -1, -1), rad - 1, rad - 1)
+
+
+class ForgeBackdrop(QWidget):
+    """Quiet blueprint backdrop: faint dot grid that melts into the edges, plus a soft accent glow."""
+
+    def __init__(self, glow: float = 1.0, parent=None):
+        super().__init__(parent)
+        self._glow = glow
+        self._anchor = None
+
+    def set_anchor(self, widget):
+        """Widget (hero / empty-state glyph) that the dial rings are drawn around."""
+        self._anchor = widget
+
+    def paintEvent(self, _ev):
+        w, h = self.width(), self.height()
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(G["bg"]))
+        dot = QColor(G["border2"])
+        dot.setAlpha(170)
+        p.setPen(QPen(dot, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        step = 28
+        for x in range(step // 2, w, step):
+            for y in range(step // 2, h, step):
+                p.drawPoint(x, y)
+        cx, cy, rad = w / 2, h * 0.40, max(w, h) * 0.62
+        vg = QRadialGradient(cx, cy, rad)                 # vignette: grid fades towards the window edge
+        c0, c1, c2 = QColor(G["bg"]), QColor(G["bg"]), QColor(G["bg"])
+        c0.setAlpha(0)
+        c1.setAlpha(60)
+        c2.setAlpha(255)
+        vg.setColorAt(0.0, c0)
+        vg.setColorAt(0.45, c1)
+        vg.setColorAt(1.0, c2)
+        p.fillRect(self.rect(), QBrush(vg))
+        gl = QRadialGradient(cx, h * 0.36, max(w, h) * 0.42)
+        g0, g1 = QColor(G["accent"]), QColor(G["accent"])
+        g0.setAlpha(int(46 * self._glow))
+        g1.setAlpha(0)
+        gl.setColorAt(0.0, g0)
+        gl.setColorAt(1.0, g1)
+        p.fillRect(self.rect(), QBrush(gl))
+        gl2 = QRadialGradient(w * 0.88, h * 0.94, max(w, h) * 0.34)    # V21: faint teal counter-glow
+        t0, t1 = QColor(G["teal"]), QColor(G["teal"])
+        t0.setAlpha(int(20 * self._glow))
+        t1.setAlpha(0)
+        gl2.setColorAt(0.0, t0)
+        gl2.setColorAt(1.0, t1)
+        p.fillRect(self.rect(), QBrush(gl2))
+        self._paint_dial(p)
+        self._paint_marks(p, w, h)
+
+    def _paint_dial(self, p: QPainter):
+        """Concentric rings and a gauge arc of ticks around the anchor widget."""
+        a = self._anchor
+        if a is None or not a.isVisible() or a.width() < 8:
+            return
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        c = QPointF(a.geometry().center())
+        r = a.width() / 2 + 20
+        acc, tl = QColor(G["accent"]), QColor(G["teal"])
+        acc.setAlpha(85)
+        p.setPen(QPen(acc, 1.0))
+        p.drawEllipse(c, r, r)
+        dash = QPen(QColor(G["border2"]), 1.0)
+        dash.setDashPattern([2.0, 5.0])
+        p.setPen(dash)
+        p.drawEllipse(c, r + 18, r + 18)
+        import math
+        for i in range(-150, -29, 6):
+            ang = math.radians(i)
+            major = i % 30 == 0
+            col = QColor(G["teal"] if major else G["border2"])
+            col.setAlpha(150 if major else 170)
+            p.setPen(QPen(col, 1.2 if major else 1.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            r1, r2 = r + 34, r + 34 + (8 if major else 4)
+            p.drawLine(QPointF(c.x() + r1 * math.cos(ang), c.y() + r1 * math.sin(ang)),
+                       QPointF(c.x() + r2 * math.cos(ang), c.y() + r2 * math.sin(ang)))
+        p.setPen(Qt.PenStyle.NoPen)
+        dot = QColor(G["accent"])
+        dot.setAlpha(200)
+        p.setBrush(dot)
+        for sx in (-1, 1):
+            p.drawEllipse(QPointF(c.x() + sx * (r + 18), c.y()), 2.6, 2.6)
+        p.restore()
+
+    @staticmethod
+    def _paint_marks(p: QPainter, w: int, h: int):
+        """Crop / registration marks in the four corners and a short tick at each edge centre."""
+        p.save()
+        m, ln = 16, 22
+        cols = (G["accent"], G["border2"], G["teal"], G["border2"])
+        for (x, y, dx, dy), col in zip(((m, m, 1, 1), (w - m, m, -1, 1), (w - m, h - m, -1, -1), (m, h - m, 1, -1)), cols):
+            c = QColor(col)
+            c.setAlpha(210 if col in (G["accent"], G["teal"]) else 170)
+            p.setPen(QPen(c, 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(x, y, x + dx * ln, y)
+            p.drawLine(x, y, x, y + dy * ln)
+        t = QColor(G["border2"])
+        t.setAlpha(160)
+        p.setPen(QPen(t, 1.2))
+        p.drawLine(w // 2, m, w // 2, m + 6)
+        p.drawLine(w // 2, h - m, w // 2, h - m - 6)
+        p.drawLine(m, h // 2, m + 6, h // 2)
+        p.drawLine(w - m, h // 2, w - m - 6, h // 2)
+        p.restore()
+
+
+class ForgeCard(QFrame):
+    """Form card (styled by QFrame#card) with two lit corners: top-left accent, bottom-right teal."""
+
+    _tint = None
+
+    def set_tint(self, color):
+        """Light the corners in a module's colour (None = default accent / teal)."""
+        self._tint = color
+        self.update()
+
+    def paintEvent(self, ev):
+        super().paintEvent(ev)
+        p = QPainter(self)
+        a = self._tint or G["accent"]
+        _draw_corners(p, self.rect(), 12, 22, (a, None, self._tint or G["teal"], None), alpha=230)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)      # rivets on the two quiet corners
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(G["border2"]))
+        for x, y in ((self.width() - 9, 9), (9, self.height() - 9)):
+            p.drawEllipse(QPointF(x, y), 1.8, 1.8)
+        p.setPen(QColor(255, 255, 255, 12))                    # V19: soft top edge light
+        p.drawLine(16, 1, self.width() - 16, 1)
+        _draw_ruler(p, QRect(18, 0, max(1, self.width() - 36), self.height() - 4), "bottom", step=8, tall=5,
+                    accent=self._tint or G["accent"], strength=0.55)
+
+
+class HomeCard(QPushButton):
+    """Home-screen card: two corners lit at rest, all four extend and brighten on hover / focus."""
+
+    def __init__(self, color: str, parent=None):
+        super().__init__(parent)
+        self._color = color
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def paintEvent(self, ev):
+        super().paintEvent(ev)
+        p = QPainter(self)
+        hot = self.underMouse() or self.hasFocus()
+        if hot:                                                # V21: soft wash in the card's colour
+            p.save()
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            wash = QColor(self._color)
+            wash.setAlpha(22)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(wash)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 16, 16)
+            p.restore()
+        p.save()                                               # engraved inner outline
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        ic = QColor(self._color)
+        ic.setAlpha(95 if hot else 38)
+        pen = QPen(ic, 1.0)
+        pen.setDashPattern([2.0, 4.0])
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(7.5, 7.5, -7.5, -7.5), 11, 11)
+        p.restore()
+        if hot:
+            _draw_corners(p, self.rect(), 16, 36, (self._color,) * 4, alpha=255, width=2.0)
+        else:
+            _draw_corners(p, self.rect(), 16, 24, (self._color, None, self._color, None), alpha=140)
+
+
+class ForgeTreeDelegate(QStyledItemDelegate):
+    """Sidebar rows: coloured rail on the left, a soft tint behind modules and a count pill on the right."""
+
+    @staticmethod
+    def _count(index) -> int:
+        if index.data(KIND_ROLE) in ("module", "section"):
+            return index.model().rowCount(index)
+        return 0
+
+    @staticmethod
+    def _pill_w(fm: QFontMetrics, n: int) -> int:
+        return max(22, fm.horizontalAdvance(str(n)) + 14)
+
+    def sizeHint(self, option, index):
+        sz = super().sizeHint(option, index)
+        if index.data(KIND_ROLE) == "module":
+            sz.setHeight(sz.height() + 4)
+        return sz
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        n = self._count(index)
+        if n:                                              # leave room for the pill: elide the label ourselves
+            fm = QFontMetrics(option.font)
+            room = option.rect.width() - self._pill_w(fm, n) - 40
+            option.text = fm.elidedText(option.text, Qt.TextElideMode.ElideRight, max(48, room))
+
+    def paint(self, painter, option, index):
+        kind = index.data(KIND_ROLE)
+        sel = bool(option.state & QStyle.StateFlag.State_Selected)
+        r = option.rect
+        brush = index.data(Qt.ItemDataRole.ForegroundRole)
+        mcol = QColor(brush.color()) if isinstance(brush, QBrush) else QColor(G["accent"])
+        if kind == "module":                               # faint module-coloured band under the row
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            band = QColor(mcol)
+            band.setAlpha(26)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(band)
+            painter.drawRoundedRect(QRectF(r).adjusted(1, 1, -1, -1), 7, 7)
+            painter.restore()
+        super().paint(painter, option, index)
+        if sel:                                            # V21: hairline outline round the selected row
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            oc = QColor(mcol if kind == "module" else G["accent"])
+            oc.setAlpha(80)
+            painter.setPen(QPen(oc, 1.0))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(QRectF(r).adjusted(1.5, 1.5, -1.5, -1.5), 7, 7)
+            painter.restore()
+        if kind == "entry":                                # V19: slim rail so entry rows line up with sections
+            painter.save()
+            rail = QColor(G["green"] if sel else G["border2"])
+            rail.setAlpha(230 if sel else 110)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(rail)
+            painter.drawRoundedRect(QRectF(r.left() + 3, r.top() + 8, 2.0, r.height() - 16), 1.0, 1.0)
+            painter.restore()
+            return
+        if kind not in ("module", "section"):
+            return
+        if kind == "module":
+            col = QColor(mcol)
+            col.setAlpha(255 if sel else 175)
+            width, inset = 3.0, 7.0
+        else:
+            col = QColor(G["accent"] if sel else G["border2"])
+            width, inset = 2.0, 9.0
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(col)
+        painter.drawRoundedRect(QRectF(r.left() + 3, r.top() + inset, width, r.height() - 2 * inset), width / 2, width / 2)
+        n = self._count(index)
+        if n:                                              # count pill (modules: sections, sections: entries)
+            f = QFont(option.font)
+            f.setBold(False)
+            f.setPointSizeF(max(7.0, option.font.pointSizeF() - 2.0) if option.font.pointSizeF() > 0 else 8.0)
+            painter.setFont(f)
+            fm = QFontMetrics(f)
+            pw, ph = self._pill_w(fm, n), 16
+            pill = QRectF(r.right() - pw - 8, r.center().y() - ph / 2 + 0.5, pw, ph)
+            base = QColor(mcol if kind == "module" else G["teal"])
+            fill, edge = QColor(base), QColor(base)
+            fill.setAlpha(60 if sel else 30)
+            edge.setAlpha(150 if sel else 80)
+            painter.setPen(QPen(edge, 1))
+            painter.setBrush(fill)
+            painter.drawRoundedRect(pill, ph / 2, ph / 2)
+            txt = QColor(base)
+            txt.setAlpha(255 if sel else 210)
+            painter.setPen(txt)
+            painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, str(n))
+        painter.restore()
+
+
+class EdgeRuler(QWidget):
+    """V19: vertical measuring ticks along one side of a panel (decorative, never takes the mouse)."""
+
+    def __init__(self, host: QWidget, edge: str = "right", span: int = 9, accent: str = G["accent"]):
+        super().__init__(host)
+        self._host, self._edge, self._span, self._accent = host, edge, span, accent
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        host.installEventFilter(self)
+        self._fit()
+
+    def _fit(self):
+        h = self._host
+        self.setGeometry(h.width() - self._span - 1 if self._edge == "right" else 0, 0, self._span, h.height())
+        self.raise_()
+        self.show()
+
+    def eventFilter(self, obj, ev):
+        if ev.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            self._fit()
+        return False
+
+    def paintEvent(self, _ev):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        h, w = max(1, self.height()), self.width()
+        for n, y in enumerate(range(10, h - 10, 8)):
+            major, mid = n % 8 == 0, n % 4 == 0
+            ln = 7 if major else (5 if mid else 3)
+            t = y / h
+            fade = min(1.0, 4.0 * t * (1.0 - t))              # bell curve: strongest mid-height, gone at the ends
+            c = QColor(self._accent if major else G["border2"])
+            c.setAlpha(int((150 if major else 95) * fade))
+            p.setPen(QPen(c, 1))
+            if self._edge == "right":
+                p.drawLine(w - 1, y, w - 1 - ln, y)
+            else:
+                p.drawLine(0, y, ln, y)
+
+
+class FooterBar(QFrame):
+    """Footer plate (styled by QSS) with a faint ruler along its top edge."""
+
+    def paintEvent(self, ev):
+        super().paintEvent(ev)
+        p = QPainter(self)
+        _draw_ruler(p, QRect(0, 1, self.width(), self.height()), "top", step=8, tall=4, strength=0.7)
+
+
+class FmtBar(QFrame):
+    """Format toolbar container (styled by QSS): soft top light and a ruler along the bottom edge."""
+
+    def paintEvent(self, ev):
+        super().paintEvent(ev)
+        p = QPainter(self)
+        p.setPen(QColor(255, 255, 255, 12))
+        p.drawLine(12, 1, self.width() - 12, 1)
+        _draw_ruler(p, QRect(14, 0, max(1, self.width() - 28), self.height() - 2), "bottom", step=8, tall=4, strength=0.6)
+
+
+class SubList(QTreeWidget):
+    """Framed list panel with a one-line hint while empty (display only)."""
+
+    def __init__(self, hint: str = "", parent=None):
+        super().__init__(parent)
+        self._hint = hint
+        self.setObjectName("subList")
+        self.setHeaderHidden(True)
+        self.setRootIsDecorated(False)
+        self.setIndentation(0)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._corners = CornerOverlay(self, 10, 14)
+
+    def paintEvent(self, ev):
+        super().paintEvent(ev)
+        if self._hint and self.topLevelItemCount() == 0:
+            p = QPainter(self.viewport())
+            p.setPen(QColor(G["dim"]))
+            p.drawText(self.viewport().rect().adjusted(16, 0, -16, 0),
+                       int(Qt.AlignmentFlag.AlignCenter) | int(Qt.TextFlag.TextWordWrap), self._hint)
+
+
+class RowDelegate(QStyledItemDelegate):
+    """Rows of the list panels: coloured rail on the left, hairline divider underneath."""
+
+    def __init__(self, color: str, parent=None):
+        super().__init__(parent)
+        self._color = color
+
+    def sizeHint(self, option, index):
+        sz = super().sizeHint(option, index)
+        sz.setHeight(max(sz.height(), 32))
+        return sz
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        r = option.rect
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rail = QColor(self._color)
+        rail.setAlpha(190)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(rail)
+        painter.drawRoundedRect(QRectF(r.left() + 2, r.top() + 8, 2.0, r.height() - 16), 1.0, 1.0)
+        painter.setPen(QColor(G["border"]))
+        painter.drawLine(r.left() + 8, r.bottom(), r.right() - 8, r.bottom())
+        painter.restore()
+
+
+class StatStrip(QFrame):
+    """Slim plate under the content editor: lines / words / characters and the active view."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("statStrip")
+        self.setFixedHeight(32)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(14, 0, 14, 0)
+        row.setSpacing(8)
+        self._vals: dict[str, QLabel] = {}
+        for key in ("Lines", "Words", "Characters"):
+            k, v = QLabel(key), QLabel("0")
+            k.setObjectName("stripKey")
+            v.setObjectName("stripVal")
+            row.addWidget(k)
+            row.addWidget(v)
+            row.addSpacing(6)
+            self._vals[key] = v
+        row.addStretch()
+        self._mode = QLabel("")
+        self._mode.setObjectName("stripMode")
+        self._mode.setTextFormat(Qt.TextFormat.RichText)
+        row.addWidget(self._mode)
+
+    def set_counts(self, text: str):
+        self._vals["Lines"].setText(str(text.count("\n") + 1 if text else 0))
+        self._vals["Words"].setText(str(len(text.split())))
+        self._vals["Characters"].setText(str(len(text)))
+
+    def set_mode(self, raw: bool):
+        col, word = (G["yellow"], "Raw markup") if raw else (G["teal"], "Formatted view")
+        self._mode.setText(f'<span style="color:{col};">●</span>&nbsp;&nbsp;{word}')
+
+
+def _spec_strip(items) -> QFrame:
+    """Home-screen strip: what the tool does for your notes (glyph, title, one line)."""
+    box = ForgeCard()
+    box.setObjectName("specStrip")
+    row = QHBoxLayout(box)
+    row.setContentsMargins(18, 12, 18, 12)
+    row.setSpacing(14)
+    for i, (glyph, color, title, desc) in enumerate(items):
+        if i:
+            row.addWidget(_vsep())
+        g = QLabel(glyph)
+        g.setObjectName("specGlyph")
+        g.setStyleSheet(f"color:{color};")
+        col = QVBoxLayout()
+        col.setSpacing(1)
+        t, d = QLabel(title), QLabel(desc)
+        t.setObjectName("specTitle")
+        d.setObjectName("specDesc")
+        col.addWidget(t)
+        col.addWidget(d)
+        cell = QHBoxLayout()                              # each cell centres its glyph + text
+        cell.setSpacing(9)
+        cell.addStretch()
+        cell.addWidget(g)
+        cell.addLayout(col)
+        cell.addStretch()
+        row.addLayout(cell, 1)
+    return box
 
 
 class CodeEditor(QPlainTextEdit):
@@ -2565,12 +4999,27 @@ class CodeEditor(QPlainTextEdit):
         self.blockCountChanged.connect(self._update_width)
         self.updateRequest.connect(self._update_area)
         self._update_width(0)
+        self.cursorPositionChanged.connect(self._on_cursor)
         self.setStyleSheet(
             # UI refresh: generous padding, rounded right corners, hairline border, accent focus ring
             f"QPlainTextEdit{{background-color:{G['bg']};color:#a8d9ff;border:1px solid {G['border']};"
             f"border-left:none;border-radius:0 10px 10px 0;padding:12px 14px;}}"
             f"QPlainTextEdit:hover{{border-color:{G['border2']};}}"
             f"QPlainTextEdit:focus{{border:1px solid {G['accent']};border-left:none;}}")
+        self._corners = CornerOverlay(self, 10, 16, (None, G["accent"], G["teal"], None))   # V18: lit right corners
+
+    def _on_cursor(self):
+        """Decorative: faint tint on the line being edited; the gutter highlights its number."""
+        sel = QTextEdit.ExtraSelection()
+        tint = QColor(G["accent"])
+        tint.setAlpha(20)
+        sel.format.setBackground(QBrush(tint))
+        sel.format.setProperty(QTextFormat.Property.FullWidthSelection, True)
+        cur = self.textCursor()
+        cur.clearSelection()
+        sel.cursor = cur
+        self.setExtraSelections([sel])
+        self._ln_area.update()
 
     def line_number_area_width(self):
         digits = max(3, len(str(max(1, self.blockCount()))))
@@ -2605,8 +5054,11 @@ class CodeEditor(QPlainTextEdit):
         bottom = top + round(self.blockBoundingRect(block).height())
         h = self.fontMetrics().height()
         w = self._ln_area.width() - 6
+        cur_n = self.textCursor().blockNumber()
+        c_dim, c_hot = QColor(G["dim"]), QColor(G["accent"])
         while block.isValid() and top <= event.rect().bottom():
             if block.isVisible() and bottom >= event.rect().top():
+                p.setPen(c_hot if n == cur_n else c_dim)
                 p.drawText(0, top, w, h, Qt.AlignmentFlag.AlignRight, str(n + 1))
             block = block.next()
             top = bottom
@@ -2639,7 +5091,22 @@ _CLS_STYLE = {                               # mirrors  .entry-content .h1 …  
     "b": dict(weight=700, color=G["text"]),
     "it": dict(italic=True, color="#fbbf24"),
     "kw": dict(color="#c792ea"),
+    "cp": dict(bg=(94, 234, 212, 46), ul=(94, 234, 212)),   # copy snippet: teal tint + dashed underline
 }
+_CLS_STYLE_LIGHT = {                         # V22: the same classes, tuned for the light editor surface
+    "h1": dict(weight=700, color=G_LIGHT["text"]),
+    "h2": dict(weight=600, color="#5b45d6"),
+    "h3": dict(weight=600, color="#0f8579"),
+    "b": dict(weight=700, color=G_LIGHT["text"]),
+    "it": dict(italic=True, color="#b45309"),
+    "kw": dict(color="#8b3fcf"),
+    "cp": dict(bg=(15, 133, 121, 40), ul=(15, 133, 121)),
+}
+
+
+def _cls_style(c: str) -> dict:
+    return (_CLS_STYLE_LIGHT if THEME["name"] == "light" else _CLS_STYLE).get(c, {})
+
 _CLS_RE = re.compile(r'class="(\w+)"')
 _FS_RE = re.compile(r"fs(\d{1,3})$")
 _BULLETS = ("•", "◦", "▪")
@@ -2681,7 +5148,7 @@ def _fmt_for(classes) -> QTextCharFormat:
     if not classes:
         return f
     for c in classes:
-        st = _CLS_STYLE.get(c, {})
+        st = _cls_style(c)
         px = _px_of(c)
         if px:
             f.setFontPointSize(px * _BASE_PT / _BASE_PX)
@@ -2689,6 +5156,11 @@ def _fmt_for(classes) -> QTextCharFormat:
             f.setFontWeight(st["weight"])
         if st.get("italic"):
             f.setFontItalic(True)
+        if "bg" in st:
+            f.setBackground(QColor(*st["bg"]))
+        if "ul" in st:
+            f.setUnderlineStyle(QTextCharFormat.UnderlineStyle.DashUnderline)
+            f.setUnderlineColor(QColor(*st["ul"]))
         if "color" in st:
             f.setForeground(QColor(st["color"]))
     f.setProperty(_CLS_PROP, " ".join(classes))
@@ -2833,6 +5305,7 @@ class RichEditor(QTextEdit):
             f"border-radius:10px;padding:14px 18px;}}"
             f"QTextEdit:hover{{border-color:{G['border2']};}}"
             f"QTextEdit:focus{{border:1px solid {G['accent']};}}")
+        self._corners = CornerOverlay(self, 10, 16)                              # V18: lit corners
         self.cursorPositionChanged.connect(self.formatsChanged)
         self.selectionChanged.connect(self.formatsChanged)
         self.currentCharFormatChanged.connect(lambda _f: self.formatsChanged.emit())
@@ -3260,6 +5733,58 @@ class RichEditor(QTextEdit):
             else:
                 self.insertPlainText(txt.replace("\r\n", "\n").replace("\r", "\n"))
 
+    def retheme_colors(self):
+        """V22: re-apply the colour of every formatted span for the active theme (text, structure and the
+        document's modified flag are untouched; nothing is emitted, so no autosave / dirty mark is triggered)."""
+        doc = self.document()
+        spans = []
+        block = doc.begin()
+        while block.isValid():
+            it = block.begin()
+            while not it.atEnd():
+                fr = it.fragment()
+                if fr.isValid():
+                    cl = _classes_of(fr.charFormat())
+                    if cl:
+                        spans.append((fr.position(), fr.length(), cl))
+                it += 1
+            block = block.next()
+        P = QTextFormat.Property
+        was_modified = doc.isModified()
+        sb, db = self.blockSignals(True), doc.blockSignals(True)
+        try:
+            for pos, ln, cl in spans:
+                nf = _fmt_for(cl)
+                patch = QTextCharFormat()
+                if nf.hasProperty(P.ForegroundBrush):
+                    patch.setForeground(nf.foreground())
+                if nf.hasProperty(P.BackgroundBrush):
+                    patch.setBackground(nf.background())
+                if nf.hasProperty(P.TextUnderlineColor):
+                    patch.setUnderlineColor(nf.underlineColor())
+                if not patch.properties():
+                    continue
+                cur = QTextCursor(doc)
+                cur.setPosition(pos)
+                cur.setPosition(pos + ln, QTextCursor.MoveMode.KeepAnchor)
+                cur.mergeCharFormat(patch)
+            cf = self.currentCharFormat()                      # text typed next keeps the new colours too
+            cl = _classes_of(cf)
+            if cl:
+                nf = _fmt_for(cl)
+                if nf.hasProperty(P.ForegroundBrush):
+                    cf.setForeground(nf.foreground())
+                if nf.hasProperty(P.BackgroundBrush):
+                    cf.setBackground(nf.background())
+                if nf.hasProperty(P.TextUnderlineColor):
+                    cf.setUnderlineColor(nf.underlineColor())
+                self.setCurrentCharFormat(cf)
+        finally:
+            self.blockSignals(sb)
+            doc.blockSignals(db)
+            doc.setModified(was_modified)
+        self.viewport().update()
+
 
 class CodePane(QWidget):
     """The Content editor: formatted view by default, raw markup on request.
@@ -3286,7 +5811,7 @@ class CodePane(QWidget):
             sc.activated.connect(fn)
 
         for key, cls in (("Ctrl+B", "b"), ("Ctrl+I", "it"), ("Ctrl+1", "h1"),
-                         ("Ctrl+2", "h2"), ("Ctrl+3", "h3")):
+                         ("Ctrl+2", "h2"), ("Ctrl+3", "h3"), ("Ctrl+Shift+C", "cp")):
             shortcut(key, lambda c=cls: self.apply_format(c))
         shortcut("Ctrl+0", self.clear_format)
         shortcut("Ctrl+Shift+L", lambda: self.toggle_list("ul"))
@@ -3409,7 +5934,7 @@ def _fld(text):
     return l
 
 
-class NewFileDialog(QDialog):
+class NewFileDialog(ForgeDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("New Notes File")
@@ -3417,9 +5942,8 @@ class NewFileDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.setSpacing(14)
         lay.setContentsMargins(28, 26, 28, 24)           # UI refresh: more breathing room
-        hdr = QLabel("Create New Notes File")
-        hdr.setStyleSheet(f"font-size:18px;font-weight:600;")
-        lay.addWidget(hdr)
+        lay.addWidget(_dlg_header("＋", "Create New Notes File"))
+        lay.addWidget(_rule("fadeRule"))
         form = QFormLayout()
         self.title_edit = QLineEdit("NOTE-FORGE")
         self.subtitle_edit = QLineEdit("Red Team Field Notes")
@@ -3438,10 +5962,12 @@ class NewFileDialog(QDialog):
         avail.setStyleSheet(f"color:{G['dim']};font-size:11px;")
         gl.addWidget(avail)
         lay.addWidget(grp)
+        lay.addWidget(_rule("hairRule"))
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
         btns.button(QDialogButtonBox.StandardButton.Ok).setText("Create")
+        btns.button(QDialogButtonBox.StandardButton.Ok).setObjectName("btnPrimary")
         lay.addWidget(btns)
 
     def get_doc(self) -> dict:
@@ -3456,7 +5982,7 @@ class NewFileDialog(QDialog):
                         self.subtitle_edit.text().strip(), mods)
 
 
-class VariablesDialog(QDialog):
+class VariablesDialog(ForgeDialog):
     """Edit the document's NAME = value variables."""
 
     def __init__(self, variables, parent=None):
@@ -3467,9 +5993,8 @@ class VariablesDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.setSpacing(14)
         lay.setContentsMargins(28, 26, 28, 24)           # UI refresh
-        hdr = QLabel("Variables")
-        hdr.setStyleSheet("font-size:18px;font-weight:600;")
-        lay.addWidget(hdr)
+        lay.addWidget(_dlg_header("$", "Variables"))
+        lay.addWidget(_rule("fadeRule"))
         hint = QLabel("Use  $NAME  or  ${NAME}  inside commands (letters, digits, _ ; not starting with a digit). "
                       "The exported page gets a bar where you can change these live — every command updates and "
                       "COPY gives the substituted text. Values here are the defaults.")
@@ -3481,9 +6006,11 @@ class VariablesDialog(QDialog):
         self.table.verticalHeader().setVisible(False)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setColumnWidth(0, 190)
+        self.table.setAlternatingRowColors(True)
         for v in variables:
             self._add_row(v["name"], v["value"])
         lay.addWidget(self.table, 1)
+        self._tbl_corners = CornerOverlay(self.table, 10, 14)      # V19: lit corners on the table frame
         row = QHBoxLayout()
         b_add, b_del = QPushButton("＋  Add variable"), QPushButton("✕  Remove selected")
         b_add.setObjectName("btnGreen")
@@ -3494,9 +6021,11 @@ class VariablesDialog(QDialog):
         row.addWidget(b_del)
         row.addStretch()
         lay.addLayout(row)
+        lay.addWidget(_rule("hairRule"))
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
+        btns.button(QDialogButtonBox.StandardButton.Ok).setObjectName("btnPrimary")
         lay.addWidget(btns)
         if not variables:
             self._add_row("TARGET", "", edit=False)
@@ -3569,6 +6098,7 @@ class MainWindow(QMainWindow):
         for seq, fn in (("Ctrl+S", self._action_save), ("Ctrl+O", self._action_open),
                         ("Ctrl+N", self._action_new)):
             QShortcut(QKeySequence(seq), self).activated.connect(fn)
+        QShortcut(QKeySequence("Ctrl+Shift+T"), self).activated.connect(self._toggle_theme)     # V22
 
         self._autosave_timer = QTimer(self)
         self._autosave_timer.setInterval(30_000)
@@ -3583,21 +6113,36 @@ class MainWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        topbar = QFrame()
+        topbar = TopBar()
         # UI refresh: taller bar, hairline bottom divider, quieter title/status typography
         topbar.setFixedHeight(58)
         topbar.setObjectName("topbar")
-        topbar.setStyleSheet(f"QFrame#topbar{{background:{G['bg2']};border:none;border-bottom:1px solid {G['border']};}}")
+        topbar.setStyleSheet(f"QFrame#topbar{{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #171b26,stop:1 {G['bg2']});"
+                             f"border:none;border-bottom:1px solid {G['border']};}}")
         tb = QHBoxLayout(topbar)
         tb.setContentsMargins(22, 0, 22, 0)
         tb.setSpacing(6)
+        mark = QLabel()
+        mark.setPixmap(logo_pixmap(24))                      # V20: NOTE-FORGE logo
+        mark.setObjectName("brandMark")
+        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        tb.addWidget(mark)
+        tb.addSpacing(4)
         brand = QLabel("NOTE-FORGE")
+        _bf = brand.font()
+        _bf.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.4)
+        brand.setFont(_bf)
         brand.setStyleSheet(f"font-size:17px;font-weight:600;")
         tb.addWidget(brand)
+        ver = QLabel("V22")
+        ver.setObjectName("verChip")
+        tb.addWidget(ver, 0, Qt.AlignmentFlag.AlignVCenter)
+        tb.addSpacing(8)
+        tb.addWidget(_vsep())                               # V19: divider between brand and file status
         tb.addSpacing(8)
         self.status_lbl = QLabel("")
-        self.status_lbl.setStyleSheet(f"color:{G['muted']};font-size:12px;")
-        tb.addWidget(self.status_lbl)
+        self.status_lbl.setObjectName("statusPill")
+        tb.addWidget(self.status_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
         tb.addStretch()
 
         self.btn_new = QPushButton("New File")
@@ -3612,31 +6157,158 @@ class MainWindow(QMainWindow):
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             if b not in (self.btn_new, self.btn_save):      # secondary actions become quiet "ghost" buttons
                 b.setProperty("ghost", True)
+            if b in (self.btn_save, self.btn_vars):
+                tb.addWidget(_vsep())                       # visual grouping only
             tb.addWidget(b)
+        tb.addWidget(_vsep())                               # V22: light / dark switch (OFF = original dark theme)
+        self.theme_switch = ThemeSwitch()
+        self.theme_switch.toggled.connect(self._on_theme_switch)
+        tb.addWidget(self.theme_switch, 0, Qt.AlignmentFlag.AlignVCenter)
         self.btn_new.clicked.connect(self._action_new)
         self.btn_open.clicked.connect(self._action_open)
         self.btn_save.clicked.connect(self._action_save)
         self.btn_save_as.clicked.connect(self._action_save_as)
         self.btn_vars.clicked.connect(self._action_vars)
         self.btn_preview.clicked.connect(self._action_preview)
+        root.addWidget(_rule("accentRule"))                 # gradient accent edge above the bar
         root.addWidget(topbar)
 
         self.stack = QStackedWidget()
         root.addWidget(self.stack)
         self.stack.addWidget(self._build_home_page())     # 0
         self.stack.addWidget(self._build_editor_page())   # 1
+        root.addWidget(self._build_footer())
+
+    def _build_footer(self) -> QWidget:
+        """V18: slim status plate at the bottom (file path, saved state, counts). Display only."""
+        bar = FooterBar()
+        bar.setObjectName("footer")
+        bar.setFixedHeight(28)
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(18, 0, 18, 0)
+        row.setSpacing(10)
+        self.foot_state = QLabel("")
+        self.foot_state.setObjectName("footState")
+        self.foot_path = QLabel("")
+        self.foot_path.setObjectName("footPath")
+        self.foot_stats = QLabel("")
+        self.foot_stats.setObjectName("footStat")
+        self.foot_stats.setTextFormat(Qt.TextFormat.RichText)
+        hint = QLabel("autosave every 30 s")
+        hint.setObjectName("footStat")
+        row.addWidget(self.foot_state)
+        row.addWidget(_vsep())
+        row.addWidget(self.foot_path)
+        row.addStretch()
+        row.addWidget(self.foot_stats)
+        row.addWidget(_vsep())
+        row.addWidget(hint)
+        return bar
+
+    def _update_footer(self):
+        if not hasattr(self, "foot_path"):
+            return
+        self._update_plate()
+        if not self.doc:
+            self.foot_state.setText("●  ready")
+            self.foot_state.setStyleSheet(f"color:{G['teal']};")
+            self.foot_path.setText("Create a new notes file or open an existing one")
+            self.foot_path.setToolTip("")
+            self.foot_stats.setText("")
+            return
+        mods = self.doc["modules"]
+        secs = sum(len(m["sections"]) for m in mods)
+        ents = sum(len(x["entries"]) for m in mods for x in m["sections"])
+        if self.dirty:
+            self.foot_state.setText("●  unsaved changes")
+            self.foot_state.setStyleSheet(f"color:{G['yellow']};")
+        else:
+            self.foot_state.setText("●  saved" if self.path else "●  not saved yet")
+            self.foot_state.setStyleSheet(f"color:{G['green'] if self.path else G['muted']};")
+        full = self.path or "untitled  (use Save to choose a location)"
+        self.foot_path.setText(QFontMetrics(self.foot_path.font()).elidedText(full, Qt.TextElideMode.ElideMiddle, 520))
+        self.foot_path.setToolTip(full)
+
+        def n(v, col, word):
+            return f'<span style="color:{col};font-weight:600;">{v}</span> {word}'
+        self.foot_stats.setText("&nbsp;&nbsp;&nbsp;".join((n(len(mods), G["accent"], "modules"), n(secs, G["teal"], "sections"),
+                                                          n(ents, G["green"], "entries"))))
+
+    @staticmethod
+    def _crumb() -> QLabel:
+        c = QLabel("")
+        c.setObjectName("crumb")
+        c.setTextFormat(Qt.TextFormat.RichText)
+        return c
+
+    @staticmethod
+    def _crumb_html(m: dict, s: dict | None) -> str:
+        mc = tc(MODULE_COLORS[m["color"]]["color"])
+        t = f'<span style="color:{mc};font-weight:600;">▣  {html.escape(m["name"])}</span>'
+        if s is not None:
+            t += f'&nbsp;&nbsp;<span style="color:{G["dim"]};">›</span>&nbsp;&nbsp;<span style="color:{G["text"]};">▸  {html.escape(s["name"])}</span>'
+        return t
+
+    def _update_crumbs(self, kind, info):
+        try:
+            if kind == "section":
+                self.crumb_sec.setText(self._crumb_html(info[3], None))
+            elif kind == "entry":
+                sec = info[3]
+                self.crumb_ent.setText(self._crumb_html(self._index[sec["id"]][3], sec))
+        except Exception:
+            pass
+
+    def _update_id_chip(self, kind, obj):
+        """V19: show the selected item's id in its panel header."""
+        hdr = {"module": self.hdr_mod, "section": self.hdr_sec, "entry": self.hdr_ent}.get(kind)
+        if hdr is not None:
+            hdr.id_chip.setText("#" + str(obj.get("id", "")))
+            hdr.id_chip.setVisible(bool(obj.get("id")))
+
+    def _update_strip(self, *_):
+        """V19: lines / words / characters of the Content editor (display only)."""
+        if hasattr(self, "stat_strip"):
+            self.stat_strip.set_counts(self.ent_code._active().toPlainText())
+
+    def _update_plate(self):
+        """V19: document title / subtitle / state dot in the sidebar plate (display only)."""
+        if not hasattr(self, "doc_title"):
+            return
+        if not self.doc:
+            self.doc_title.setText("No document")
+            self.doc_sub.setText("Nothing open")
+            self.doc_dot.setStyleSheet(f"color:{G['dim']};")
+            return
+        fm = QFontMetrics(self.doc_title.font())
+        self.doc_title.setText(fm.elidedText(self.doc.get("title") or "NOTE-FORGE", Qt.TextElideMode.ElideRight, 190))
+        self.doc_sub.setText(QFontMetrics(self.doc_sub.font()).elidedText(
+            self.doc.get("subtitle") or "No subtitle", Qt.TextElideMode.ElideRight, 190))
+        self.doc_dot.setStyleSheet(f"color:{G['yellow'] if self.dirty else G['green']};")
+        self.doc_dot.setToolTip("Unsaved changes" if self.dirty else "All changes saved")
+
+    def _tint_module_card(self, m: dict):
+        self.mod_card.set_tint(tc(MODULE_COLORS.get(m.get("color"), {}).get("color")))
 
     def _build_home_page(self):
-        page = QWidget()
+        page = ForgeBackdrop()                         # dot-grid + glow backdrop (decorative)
         lay = QVBoxLayout(page)
         lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.setSpacing(12)
+        hero = QLabel()
+        hero.setPixmap(logo_pixmap(52))                      # V20: NOTE-FORGE logo
+        hero.setObjectName("heroMark")
+        hero.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        page.set_anchor(hero)
         title = QLabel("NOTE-FORGE")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        _tf = title.font()
+        _tf.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 3.0)
+        title.setFont(_tf)
         title.setStyleSheet("font-size:40px;font-weight:600;")                     # UI refresh
-        sub = QLabel("Red Team Notes Editor  ·  CPENT-style output")
+        sub = QLabel("·  ⚒️CREATED BY SHAHIDKHAN⚒️  ·  ⚒️FORGE-YOUR-NOTES⚒️  ·")
         sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        sub.setStyleSheet(f"color:{G['muted']};font-size:13px;")
+        sub.setObjectName("taglinePill")
         cards = QHBoxLayout()
         cards.setSpacing(20)
         cards.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -3644,19 +6316,52 @@ class MainWindow(QMainWindow):
                                         G["accent"], self._action_new))
         cards.addWidget(self._home_card("Open File", "Load an existing notes HTML file\n(old and new formats).",
                                         G["teal"], self._action_open))
-        hint = QLabel("Ctrl+N  new   ·   Ctrl+O  open   ·   Ctrl+S  save")
-        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hint.setStyleSheet(f"color:{G['dim']};font-size:11px;margin-top:10px;")
+        # ornament: faded rules either side of a diamond
+        orn = QHBoxLayout()
+        orn.setSpacing(10)
+        orn.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lrule, rrule = _rule("fadeRule"), _rule("fadeRule")
+        lrule.setFixedWidth(120)
+        rrule.setFixedWidth(120)
+        dia = QLabel("◆")
+        dia.setStyleSheet(f"color:{G['accent']};font-size:10px;")
+        orn.addWidget(lrule)
+        orn.addWidget(dia)
+        orn.addWidget(rrule)
+        # keyboard hints as key-caps
+        keys = QHBoxLayout()
+        keys.setSpacing(8)
+        keys.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        for k, t in (("Ctrl+N", "new"), ("Ctrl+O", "open"), ("Ctrl+S", "save")):
+            kb = QLabel(k)
+            kb.setObjectName("kbd")
+            kt = QLabel(t)
+            kt.setObjectName("kbdText")
+            keys.addWidget(kb)
+            keys.addWidget(kt)
+            keys.addSpacing(10)
+        lay.addWidget(hero, 0, Qt.AlignmentFlag.AlignHCenter)
+        lay.addSpacing(4)
         lay.addWidget(title)
-        lay.addWidget(sub)
-        lay.addSpacing(10)
+        lay.addWidget(sub, 0, Qt.AlignmentFlag.AlignHCenter)
+        lay.addSpacing(2)
+        lay.addLayout(orn)
+        lay.addSpacing(14)
         lay.addLayout(cards)
-        lay.addWidget(hint)
+        lay.addSpacing(6)
+        lay.addLayout(keys)
+        lay.addSpacing(10)
+        strip = _spec_strip((("⛁", G["accent"], "Safe saves", "atomic write"),
+                             ("⟲", G["teal"], "Backups", "last 10 kept"),
+                             ("$", G["yellow"], "Variables", "$NAME in commands"),
+                             ("⧉", G["green"], "Copy snippets", "one click")))
+        strip.setFixedWidth(640)
+        lay.addWidget(strip, 0, Qt.AlignmentFlag.AlignHCenter)
         return page
 
     def _home_card(self, title, desc, color, cb):
-        card = QPushButton()
-        card.setFixedSize(270, 168)
+        card = HomeCard(color)
+        card.setFixedSize(270, 192)
         card.setCursor(Qt.CursorShape.PointingHandCursor)
         # UI refresh: large radius, hairline border, accent border + lifted surface on hover
         card.setStyleSheet(
@@ -3666,6 +6371,19 @@ class MainWindow(QMainWindow):
             f"QPushButton:focus{{border-color:{color};}}")
         inner = QVBoxLayout(card)
         inner.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge = QLabel("＋" if title == "New File" else "▤")
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge.setFixedSize(38, 38)
+        badge.setStyleSheet(f"color:{color};font-size:18px;background:{G['bg3']};border:1px solid {G['border2']};border-radius:11px;")
+        badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        bar = QLabel()
+        bar.setFixedSize(34, 3)
+        bar.setStyleSheet(f"background:{color};border:none;border-radius:1px;")
+        bar.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        inner.addWidget(bar, 0, Qt.AlignmentFlag.AlignCenter)
+        inner.addSpacing(8)
+        inner.addWidget(badge, 0, Qt.AlignmentFlag.AlignCenter)
+        inner.addSpacing(4)
         t = QLabel(title)
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
         t.setStyleSheet(f"font-size:15px;font-weight:600;color:{color};")
@@ -3688,11 +6406,29 @@ class MainWindow(QMainWindow):
         left = QWidget()
         left.setFixedWidth(300)
         # UI refresh: sidebar surface separated from the editor by a single hairline
-        left.setStyleSheet(f"QWidget#leftPanel{{background:{G['bg2']};border:none;border-right:1px solid {G['border']};}}")
+        left.setStyleSheet(f"QWidget#leftPanel{{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #161a25,stop:1 {G['bg2']});"
+                           f"border:none;border-right:1px solid {G['border']};}}")
         left.setObjectName("leftPanel")
         ll = QVBoxLayout(left)
         ll.setContentsMargins(14, 16, 14, 14)
         ll.setSpacing(8)
+        plate = ForgeCard()                                  # V19: which document is open
+        plate.setObjectName("docPlate")
+        pr_ = QHBoxLayout(plate)
+        pr_.setContentsMargins(14, 9, 14, 9)
+        pr_.setSpacing(10)
+        pcol = QVBoxLayout()
+        pcol.setSpacing(1)
+        self.doc_title, self.doc_sub = QLabel(""), QLabel("")
+        self.doc_title.setObjectName("docTitle")
+        self.doc_sub.setObjectName("docSub")
+        pcol.addWidget(self.doc_title)
+        pcol.addWidget(self.doc_sub)
+        self.doc_dot = QLabel("●")
+        self.doc_dot.setObjectName("docDot")
+        pr_.addLayout(pcol, 1)
+        pr_.addWidget(self.doc_dot, 0, Qt.AlignmentFlag.AlignVCenter)
+        ll.addWidget(plate)
         self.filter_edit = QLineEdit()
         self.filter_edit.setObjectName("searchBox")          # pill-shaped search field
         self.filter_edit.setPlaceholderText("🔍  Filter  (names, commands, tags)")
@@ -3703,7 +6439,13 @@ class MainWindow(QMainWindow):
         self.tree = QTreeWidget()
         self.tree.setObjectName("sidebarTree")               # borderless list inside the sidebar
         self.tree.setHeaderHidden(True)
-        self.tree.setIndentation(16)
+        self.tree.setItemDelegate(ForgeTreeDelegate(self.tree))   # coloured row rails
+        self.tree.setIndentation(18)
+        self._tree_corners = CornerOverlay(self.tree, 10, 14)       # V18: lit corners on the outline
+        _tp = self.tree.palette()                            # soft highlight for the branch gutter (matches the selection pill)
+        for _grp in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
+            _tp.setColor(_grp, QPalette.ColorRole.Highlight, QColor(36, 36, 70, 0))
+        self.tree.setPalette(_tp)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._tree_context_menu)
         self.tree.itemSelectionChanged.connect(self._on_tree_select)
@@ -3729,34 +6471,43 @@ class MainWindow(QMainWindow):
         self.btn_down.clicked.connect(lambda: self._move(1))
         for b in (self.btn_add_mod, self.btn_add_sub, self.btn_add_entry, self.btn_delete, self.btn_up, self.btn_down):
             b.setCursor(Qt.CursorShape.PointingHandCursor)
-        ll.addSpacing(4)
-        ll.addWidget(self.btn_add_mod)
-        ll.addWidget(self.btn_add_sub)
-        ll.addWidget(self.btn_add_entry)
+        tray = QFrame()                                      # V19: the action buttons live in one framed tray
+        tray.setObjectName("tray")
+        tl_ = QVBoxLayout(tray)
+        tl_.setContentsMargins(8, 8, 8, 8)
+        tl_.setSpacing(6)
+        tl_.addWidget(self.btn_add_mod)
+        tl_.addWidget(self.btn_add_sub)
+        tl_.addWidget(self.btn_add_entry)
+        tl_.addWidget(_rule("hairRule"))
         mv = QHBoxLayout()
         mv.setSpacing(6)
         mv.addWidget(self.btn_up)
         mv.addWidget(self.btn_down)
         mv.addWidget(self.btn_delete, 3)
-        ll.addLayout(mv)
+        tl_.addLayout(mv)
+        ll.addWidget(tray)
+        self._side_ruler = EdgeRuler(left, "right", 9)       # V19: measuring ticks on the sidebar's inner edge
         lay.addWidget(left)
 
         self.detail_stack = QStackedWidget()
-        empty = QWidget()
+        empty = ForgeBackdrop(glow=0.55)
         el = QVBoxLayout(empty)
         el.setAlignment(Qt.AlignmentFlag.AlignCenter)
         el.setSpacing(8)
         # UI refresh: calm, uncluttered empty state (glyph + title + one-line hint)
         glyph = QLabel("✎")
+        glyph.setObjectName("emptyRing")
         glyph.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        glyph.setStyleSheet(f"color:{G['border2']};font-size:44px;")
+        empty.set_anchor(glyph)
         etitle = QLabel("No selection")
         etitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         etitle.setStyleSheet(f"color:{G['muted']};font-size:16px;font-weight:600;")
         hint = QLabel("Select an item on the left, or add a new one")
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         hint.setStyleSheet(f"color:{G['dim']};font-size:12px;")
-        el.addWidget(glyph)
+        el.addWidget(glyph, 0, Qt.AlignmentFlag.AlignCenter)
+        el.addSpacing(6)
         el.addWidget(etitle)
         el.addWidget(hint)
         self.detail_stack.addWidget(empty)                          # 0
@@ -3769,22 +6520,59 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _hdr(text):
+        glyph, col = _HDR_GLYPH.get(text, ("◆", G["accent"]))   # same glyphs as the sidebar tree
+        box = QWidget()
+        v = QVBoxLayout(box)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(10)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        chip = QLabel(glyph)
+        chip.setObjectName("hdrChip")
+        chip.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        chip.setStyleSheet(f"color:{col};background:{_rgba(col, 0.12)};border:1px solid {_rgba(col, 0.50)};")
         l = QLabel(text)
-        l.setStyleSheet("font-size:22px;font-weight:600;")      # UI refresh: clear title hierarchy
-        return l
+        l.setObjectName("panelTitle")
+        row.addWidget(chip)
+        row.addWidget(l)
+        row.addStretch()
+        idc = QLabel("")                                    # V19: shows the item's id (= anchor in the saved page)
+        idc.setObjectName("idChip")
+        idc.setFont(_mono(9))
+        idc.setToolTip("Id of this item: the anchor in the saved page (used by the LINK button)")
+        idc.hide()
+        row.addWidget(idc)
+        box.id_chip = idc
+        v.addLayout(row)
+        v.addWidget(_rule("fadeRule"))
+        v.addWidget(RulerStrip(col))                       # V18: ruler ticks in the heading colour
+        v.setSpacing(0)
+        v.insertSpacing(1, 10)
+        return box
 
     @staticmethod
     def _list_hdr(text):
+        box = QWidget()
+        row = QHBoxLayout(box)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
         l = QLabel(text.upper())
-        l.setStyleSheet(f"color:{G['dim']};font-size:11px;font-weight:600;margin-top:12px;")
-        return l
+        l.setObjectName("listHdr")
+        cnt = QLabel("")                                    # V19: live count on the right of the header rule
+        cnt.setObjectName("listCount")
+        cnt.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(l, 1)
+        row.addWidget(cnt)
+        box.count_lbl = cnt
+        return box
 
     def _build_module_panel(self):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(36, 30, 36, 28)       # UI refresh: generous margins
         lay.setSpacing(14)
-        lay.addWidget(self._hdr("Module"))
+        self.hdr_mod = self._hdr("Module")
+        lay.addWidget(self.hdr_mod)
         form = QFormLayout()
         form.setSpacing(12)
         self.mod_name = QLineEdit()
@@ -3799,10 +6587,16 @@ class MainWindow(QMainWindow):
         form.addRow(_fld("Badge"), self.mod_desc)
         form.addRow(_fld("Color"), self.mod_color)
         form.addRow(_fld("Overview"), self.mod_overview)
-        lay.addLayout(form)
-        lay.addWidget(self._list_hdr("Sections in this module"))
-        self.mod_list = QTreeWidget()
-        self.mod_list.setHeaderHidden(True)
+        form.setContentsMargins(18, 16, 18, 16)
+        card = ForgeCard()
+        card.setObjectName("card")
+        card.setLayout(form)
+        self.mod_card = card
+        lay.addWidget(card)
+        self.mod_list_hdr = self._list_hdr("Sections in this module")
+        lay.addWidget(self.mod_list_hdr)
+        self.mod_list = SubList("No sections yet.  Press  Add Section  on the left to create the first one.")
+        self.mod_list.setItemDelegate(RowDelegate(G["teal"], self.mod_list))
         lay.addWidget(self.mod_list)
         for sig in (self.mod_name.textChanged, self.mod_desc.textChanged,
                     self.mod_color.currentIndexChanged, self.mod_overview.textChanged):
@@ -3814,14 +6608,22 @@ class MainWindow(QMainWindow):
         lay = QVBoxLayout(w)
         lay.setContentsMargins(36, 30, 36, 28)       # UI refresh: generous margins
         lay.setSpacing(14)
-        lay.addWidget(self._hdr("Section"))
+        self.hdr_sec = self._hdr("Section")
+        lay.addWidget(self.hdr_sec)
+        self.crumb_sec = self._crumb()
+        lay.addWidget(self.crumb_sec)
         form = QFormLayout()
         self.sec_name = QLineEdit()
         form.addRow(_fld("Name"), self.sec_name)
-        lay.addLayout(form)
-        lay.addWidget(self._list_hdr("Entries"))
-        self.sec_list = QTreeWidget()
-        self.sec_list.setHeaderHidden(True)
+        form.setContentsMargins(18, 16, 18, 16)
+        card = ForgeCard()
+        card.setObjectName("card")
+        card.setLayout(form)
+        lay.addWidget(card)
+        self.sec_list_hdr = self._list_hdr("Entries")
+        lay.addWidget(self.sec_list_hdr)
+        self.sec_list = SubList("No entries yet.  Press  Add Entry  on the left to create the first one.")
+        self.sec_list.setItemDelegate(RowDelegate(G["green"], self.sec_list))
         lay.addWidget(self.sec_list)
         self.sec_name.textChanged.connect(self._on_section_edit)
         return w
@@ -3831,7 +6633,10 @@ class MainWindow(QMainWindow):
         lay = QVBoxLayout(w)
         lay.setContentsMargins(36, 30, 36, 28)       # UI refresh: generous margins
         lay.setSpacing(14)
-        lay.addWidget(self._hdr("Entry"))
+        self.hdr_ent = self._hdr("Entry")
+        lay.addWidget(self.hdr_ent)
+        self.crumb_ent = self._crumb()
+        lay.addWidget(self.crumb_ent)
         tabs = QTabWidget()
 
         t1 = QWidget()
@@ -3848,6 +6653,11 @@ class MainWindow(QMainWindow):
         self.ent_code.setPlaceholderText("# Paste commands here\nnmap -sV -sC -p- target.com")
         f1.addWidget(self._build_fmt_toolbar())
         f1.addWidget(self.ent_code, 1)
+        self.stat_strip = StatStrip()                       # V19: lines / words / characters + active view
+        f1.addWidget(self.stat_strip)
+        self.ent_code.changed.connect(self._update_strip)
+        self.ent_code.modeChanged.connect(self.stat_strip.set_mode)
+        self.stat_strip.set_mode(self.ent_code.is_raw())
         self.ent_code.formatsChanged.connect(self._sync_fmt_buttons)
         self.ent_code.modeChanged.connect(self._on_code_mode)
         self._on_code_mode(self.ent_code.is_raw())
@@ -3862,8 +6672,9 @@ class MainWindow(QMainWindow):
         for label, ttype in (("When", "when"), ("Why", "why"), ("Tool", "tool"), ("Risk", "risk")):
             row = QHBoxLayout()
             lb = QLabel(label)
-            lb.setFixedWidth(50)
-            lb.setStyleSheet(f"color:{G['muted']};font-size:12px;font-weight:500;")
+            lb.setFixedWidth(62)
+            tcol = tc({"when": "#a89cf7", "why": "#5eead4", "tool": "#fb923c", "risk": "#fb7185"}[ttype])
+            lb.setStyleSheet(f"color:{G['muted']};font-size:12px;font-weight:500;border-left:3px solid {tcol};padding-left:8px;")
             edt = QLineEdit()
             edt.setPlaceholderText("tag 1 | tag 2 …")
             edt.textChanged.connect(self._on_tag_edit)
@@ -3904,11 +6715,12 @@ class MainWindow(QMainWindow):
         return w
 
     def _build_fmt_toolbar(self) -> QWidget:
-        bar = QWidget()
+        bar = FmtBar()
         bar.setObjectName("fmtBar")
         # UI refresh: one soft rounded container; buttons are flat pills that fill on hover / when active
         bar.setStyleSheet(
-            f"QWidget#fmtBar{{background:{G['bg2']};border:1px solid {G['border']};border-radius:12px;}}"
+            f"QWidget#fmtBar{{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #171b26,stop:1 {G['bg2']});"
+            f"border:1px solid {G['border']};border-radius:12px;}}"
             f"QWidget#fmtBar QPushButton{{background:transparent;color:{G['muted']};border:1px solid transparent;"
             f"border-radius:8px;padding:2px 9px;font-size:12px;min-width:26px;min-height:24px;}}"
             f"QWidget#fmtBar QPushButton:hover{{background:rgba(255,255,255,0.07);color:{G['text']};}}"
@@ -3952,11 +6764,17 @@ class MainWindow(QMainWindow):
         btn("H1", "Heading 1   (Ctrl+1)", "h1", f"color:{G['text']};font-weight:700;")
         btn("H2", "Heading 2   (Ctrl+2)", "h2", "color:#a89cf7;font-weight:600;")
         btn("H3", "Heading 3   (Ctrl+3)", "h3", "color:#5eead4;font-weight:600;")
+        row.addWidget(_vsep())
         btn("B", "Bold   (Ctrl+B)", "b", f"color:{G['text']};font-weight:700;")
         btn("I", "Italic   (Ctrl+I)", "it", f"color:{G['yellow']};font-style:italic;")
+        row.addWidget(_vsep())
         btn("sm", "Small text", "sm")
         btn("LG", "Large text", "lg")
+        row.addWidget(_vsep())
         btn("` `", "Highlight as keyword", "kw", "color:#c792ea;")
+        btn("Copy", "Make the selection a click-to-copy snippet: in the saved page a small COPY button "
+                    "appears when you hover it   (Ctrl+Shift+C; press again to remove)", "cp", "color:#5eead4;font-weight:600;")
+        row.addWidget(_vsep())
         b_clear = QPushButton("✕")
         b_clear.setToolTip("Clear formatting of the selection   (Ctrl+0)")
         b_clear.clicked.connect(lambda _=False: self.ent_code.clear_format())
@@ -3985,7 +6803,7 @@ class MainWindow(QMainWindow):
             b.clicked.connect(lambda _=False, dd=d: self._size_step(dd))
             row2.addWidget(b)
             self._list_only.append(b)
-        row2.addSpacing(8)
+        row2.addWidget(_vsep())
         label("List:", row2)
         for kind, text, tip in (("ul", "•  List", "Bullet list   (Ctrl+Shift+L)"),
                                 ("ol", "1.  List", "Numbered list   (Ctrl+Shift+O)")):
@@ -4002,7 +6820,7 @@ class MainWindow(QMainWindow):
             b.clicked.connect(lambda _=False, dd=d: self._indent_clicked(dd))
             row2.addWidget(b)
             self._list_only.append(b)
-        row2.addSpacing(8)
+        row2.addWidget(_vsep())
         self._btn_var = QPushButton("$ var")
         self._btn_var.setToolTip("Insert a variable ($NAME) at the cursor")
         self._btn_var.setStyleSheet("color:#fbbf24;")
@@ -4065,7 +6883,7 @@ class MainWindow(QMainWindow):
         self._btn_raw.setChecked(raw)
         self._btn_raw.blockSignals(False)
         self._fmt_hint.setText("raw markup — tags are shown (lists need the formatted view)" if raw else
-                               "select text, then click  ·  Ctrl+B / I / 1-3  ·  Ctrl+Shift+L / O lists  ·  Tab indents")
+                               "select text, then click  ·  Ctrl+B / I / 1-3  ·  Ctrl+Shift+C copy-snippet  ·  Ctrl+Shift+L / O lists  ·  Tab indents")
         for b in self._list_only:
             b.setEnabled(not raw)
         self._settings.setValue("raw_mode", raw)
@@ -4081,11 +6899,23 @@ class MainWindow(QMainWindow):
         if not self.doc:
             self.setWindowTitle("NOTE-FORGE")
             self.status_lbl.setText("No file open")
+            self._paint_status(False)
+            self._update_footer()
             return
         name = os.path.basename(self.path) if self.path else "untitled"
         star = " *" if self.dirty else ""
         self.setWindowTitle(f"NOTE-FORGE — {name}{star}")
         self.status_lbl.setText(f"{'Editing' if self.path else 'New file'}  [{name}]{'  • unsaved' if self.dirty else ''}")
+        self._paint_status(bool(self.dirty))
+        self._update_footer()
+
+    def _paint_status(self, dirty: bool):
+        """Decorative: the status pill turns amber while there are unsaved changes."""
+        state = "dirty" if dirty else "clean"
+        if self.status_lbl.property("state") != state:
+            self.status_lbl.setProperty("state", state)
+            self.status_lbl.style().unpolish(self.status_lbl)
+            self.status_lbl.style().polish(self.status_lbl)
 
     def _flash(self, msg: str, ms=2500):
         self.status_lbl.setText(msg)
@@ -4213,6 +7043,68 @@ class MainWindow(QMainWindow):
         menu.addAction("Manage variables…", self._action_vars)
         menu.exec(self._btn_var.mapToGlobal(self._btn_var.rect().bottomLeft()))
 
+    # ── V22: light / dark theme ─────────────────────────────────────
+    def _toggle_theme(self):
+        self.theme_switch.toggle()
+
+    def _on_theme_switch(self, on: bool):
+        self.set_theme("light" if on else "dark")
+
+    def set_theme(self, name: str, persist: bool = True):
+        """Switch the whole window between the dark (original) and light theme. Content, selection, undo history
+        and the unsaved flag are never touched - only colours change."""
+        name = "light" if name == "light" else "dark"
+        self.theme_switch.set_state(name == "light")
+        if persist:
+            self._settings.setValue("theme", name)
+        if name == THEME["name"]:
+            return
+        self.setUpdatesEnabled(False)
+        try:
+            apply_theme(name)
+            widgets = [self] + self.findChildren(QWidget)
+            for w in widgets:
+                self._retheme_widget(w, name)
+        finally:
+            self.setUpdatesEnabled(True)
+        for w in [self] + self.findChildren(QWidget):
+            w.update()
+
+    @staticmethod
+    def _retheme_widget(w, name: str):
+        ss = w.styleSheet()
+        if ss:
+            new = retheme(ss, name)
+            if new != ss:
+                w.setStyleSheet(new)
+        for attr in ("_color", "_accent", "_tint"):             # colours painters keep from construction time
+            v = getattr(w, attr, None)
+            if isinstance(v, str):
+                setattr(w, attr, theme_color(v, name))
+        cols = getattr(w, "_colors", None)
+        if isinstance(cols, (tuple, list)):
+            w._colors = tuple(theme_color(c, name) for c in cols)
+        if isinstance(w, QLabel) and w.textFormat() != Qt.TextFormat.PlainText:
+            txt = w.text()
+            if "color:" in txt:
+                new = retheme(txt, name)
+                if new != txt:
+                    w.setText(new)
+        if isinstance(w, QAbstractItemView):
+            d = w.itemDelegate()
+            if d is not None and isinstance(getattr(d, "_color", None), str):
+                d._color = theme_color(d._color, name)
+        if isinstance(w, QTreeWidget):
+            it = QTreeWidgetItemIterator(w)
+            while it.value():
+                item = it.value()
+                brush = item.foreground(0)
+                if brush.style() != Qt.BrushStyle.NoBrush:
+                    item.setForeground(0, QColor(theme_color(brush.color().name(), name)))
+                it += 1
+        if isinstance(w, RichEditor):
+            w.retheme_colors()
+
     def closeEvent(self, ev):
         if self._confirm_discard():
             ev.accept()
@@ -4230,8 +7122,12 @@ class MainWindow(QMainWindow):
 
     def _style_item(self, item, kind, obj):
         item.setText(0, self._label(kind, obj))
-        col = MODULE_COLORS[obj["color"]]["color"] if kind == "module" else (G["text"] if kind == "section" else G["muted"])
+        item.setData(0, KIND_ROLE, kind)
+        col = tc(MODULE_COLORS[obj["color"]]["color"]) if kind == "module" else (G["text"] if kind == "section" else G["muted"])
         item.setForeground(0, QColor(col))
+        f = item.font(0)
+        f.setBold(kind == "module")                         # modules read as group headings
+        item.setFont(0, f)
 
     def _rebuild_tree(self, select: str | None = None):
         collapsed = {k for k, it in self._items.items() if it.childCount() and not it.isExpanded()}
@@ -4264,6 +7160,7 @@ class MainWindow(QMainWindow):
         self.tree.setUpdatesEnabled(True)
         if self.filter_edit.text():
             self._apply_filter(self.filter_edit.text())
+        self._update_footer()
         if select and select in self._items:
             self.tree.setCurrentItem(self._items[select])     # emits selection change
         else:
@@ -4310,6 +7207,8 @@ class MainWindow(QMainWindow):
         kind, obj = info[0], info[1]
         self._cur, self._cur_item = (kind, obj), items[0]
         self._set_buttons(kind)
+        self._update_crumbs(kind, info)
+        self._update_id_chip(kind, obj)
         self._loading = True
         try:
             if kind == "module":
@@ -4320,12 +7219,17 @@ class MainWindow(QMainWindow):
                 self.mod_list.clear()
                 for s in obj["sections"]:
                     QTreeWidgetItem(self.mod_list, [f"▸  {s['name']}   [{len(s['entries'])} entries]"])
+                n = len(obj["sections"])
+                self.mod_list_hdr.count_lbl.setText(f"{n} section{'' if n == 1 else 's'}")
+                self._tint_module_card(obj)
                 self.detail_stack.setCurrentIndex(1)
             elif kind == "section":
                 self.sec_name.setText(obj["name"])
                 self.sec_list.clear()
                 for e in obj["entries"]:
                     QTreeWidgetItem(self.sec_list, ["›  " + e["purpose"][:70]])
+                n = len(obj["entries"])
+                self.sec_list_hdr.count_lbl.setText(f"{n} entr{'y' if n == 1 else 'ies'}")
                 self.detail_stack.setCurrentIndex(2)
             else:
                 self.ent_purpose.setText(obj["purpose"])
@@ -4337,6 +7241,7 @@ class MainWindow(QMainWindow):
                     tm.setdefault(tg["type"], []).append(tg["text"])
                 for ttype, edt in self.ent_tag_rows:
                     edt.setText(TAG_SEP.join(tm.get(ttype, [])))
+                self._update_strip()
                 self.detail_stack.setCurrentIndex(3)
         finally:
             self._loading = False
@@ -4368,6 +7273,7 @@ class MainWindow(QMainWindow):
         m["color"] = self.mod_color.currentData() or "teal"
         m["overview"] = self.mod_overview.toPlainText().strip()
         self._style_item(self._cur_item, "module", m)
+        self._tint_module_card(m)
         self._touch()
 
     def _on_section_edit(self, *_):
@@ -4484,6 +7390,7 @@ class MainWindow(QMainWindow):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("NOTE-FORGE")
+    app.setWindowIcon(logo_icon())                       # V20: taskbar / title-bar icon
     app.setStyle("Fusion")
     pal = QPalette()
     for role, key in ((QPalette.ColorRole.Window, "bg"), (QPalette.ColorRole.WindowText, "text"),
@@ -4493,9 +7400,11 @@ def main():
                       (QPalette.ColorRole.HighlightedText, "bg")):
         pal.setColor(role, QColor(G[key]))
     app.setPalette(pal)
-    app.setStyleSheet(STYLESHEET)          # applied once; dialogs inherit it
+    app.setStyleSheet(STYLESHEET + extra_css())          # applied once; dialogs inherit it
 
     win = MainWindow()
+    if str(QSettings("NOTE-FORGE", "notes-creator").value("theme", "dark")) == "light":     # V22: remembered choice
+        win.set_theme("light", persist=False)
     win.show()
     if len(sys.argv) > 1 and os.path.isfile(sys.argv[1]):
         win.open_path(sys.argv[1])
